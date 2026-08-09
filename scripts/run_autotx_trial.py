@@ -86,6 +86,7 @@ def main() -> int:
     events_path = prefix.with_suffix(".jsonl")
     log_path = prefix.with_suffix(".log")
     manifest_path = prefix.with_suffix(".manifest.json")
+    failure_dir = output_dir / f"{prefix.name}-failures"
 
     with serial.Serial(args.port, 115200, timeout=0.25) as board:
         exchange(board, "STOP")
@@ -101,6 +102,7 @@ def main() -> int:
             "--channel", str(args.channel), "--antenna", "RX2",
             "--freq", "923.2e6", "--rate", "2.5e6", "--gain", str(args.gain),
             "--jsonl", str(events_path),
+            "--failure-dir", str(failure_dir),
         ]
         process = subprocess.Popen(
             command,
@@ -205,6 +207,7 @@ def main() -> int:
         "receiver_exit_code": return_code,
         "events": str(events_path),
         "log": str(log_path),
+        "failure_iq_dir": str(failure_dir),
     }
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(manifest, indent=2))

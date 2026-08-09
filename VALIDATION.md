@@ -113,3 +113,43 @@ The conducted phase-coverage regression is recorded in
 This regression exceeds one complete relative phase cycle of the former
 1.5-second slicer and directly exercises the boundary condition that caused
 the partial qualification failure.
+
+## Board B 10,000-packet conducted qualification
+
+The packet-counted qualification ran from 2026-08-09 13:24:14 UTC to
+2026-08-09 18:46:20 UTC on the same path0 / 30 dB / RF A RX2 conducted path.
+Board B used autonomous firmware build `7c8973e`; the B210 remained at
+923.2 MHz, 2.5 MS/s, channel 0 and 0 dB gain. The curated record is
+`validation/board-b-qualification-10000.json`.
+
+- board TX counter: exactly 10,000 packets, sequences 1467 through 11466
+- receiver: 10,000 packetizer/decode attempts and 9,998 unique valid packets
+- missing sequences: 1973 and 6715 (transmissions 507 and 5249)
+- packet success rate: 99.98%; PER: 2/10,000 = 0.02%
+- PHY rejects: 2; decoder exceptions: 0
+- TX errors / UHD overflow / UHD timeout / decode-queue drops: 0 / 0 / 0 / 0
+- duplicates / application failures: 0 / 0
+- receiver exit code: 0
+- receiver elapsed time: 19,323.5 s (about 5 h 22 min)
+
+The evidence classifies both losses as **PHY validation rejects**, rather than
+transmitter, UHD transport, queue-capacity or application-accounting failures.
+The board completed every transmission without an error, UHD delivered a
+continuous stream without overflow or timeout, the packetizer produced exactly
+10,000 work items, and the only two invalid outcomes were the two PHY rejects
+that correspond to the two sequence gaps. The nearby accepted windows retain
+the normal packet cadence around both gaps.
+
+The exact PHY subcause cannot be recovered from this run. At the time of the
+qualification, a rejected `DecodeResult` incremented only the aggregate counter;
+it did not log the individual Header CRC, Payload CRC and hop-sequence results,
+and no rejected IQ window was retained. Consequently, it would be unsupported
+to label either packet specifically as a CRC failure, hopping failure or RF
+fade. The timing entries in the curated JSON are explicitly interpolated from
+adjacent accepted packets, not measured reject-window timestamps.
+
+After this finding, stream diagnostics were changed so future PHY rejects emit
+their three validation flags and received/calculated CRC values to JSONL, and
+the bounded trial supplies a failure directory so each rejected IQ window can
+be replayed offline. This instrumentation does not alter the 10,000-packet
+result above; it closes the identified observability gap for later experiments.

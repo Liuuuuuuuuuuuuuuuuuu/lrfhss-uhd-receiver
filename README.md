@@ -461,7 +461,7 @@ stream mode 在 PHY 成功後解析自訂 payload，使用 <code>(board ID, sess
 - observed minimum 到 maximum 之間沒有出現的 sequence：missing inside range。
 - magic/version/PRBS/CRC32C 任一錯誤：application failure。
 - decoder exception：decode failure，可選擇保存該 burst 的 cf32。
-- Header/Payload/hop validation 沒通過：PHY rejected。
+- Header/Payload/hop validation 沒通過：PHY rejected；JSONL 記錄三個 validation flags、收發 CRC 與 hop residual，bounded trial 並保存該 burst 的 cf32 供離線重播。
 - decode queue 滿：dropped decode job。
 - UHD metadata overflow/timeout：transport failure signal。
 
@@ -631,7 +631,7 @@ trial controller 的時序是：
 - Board B autonomous 60 秒與 105-packet soak 驗證過 sequence / CRC32C / PRBS。
 - fixed-window 長測暴露 packet boundary truncation，確認不是 UHD overflow 或板端 TX error。
 - dynamic spectral packetizer 150-packet phase-coverage regression：150 TX、150 decode attempts、150 unique、0 loss、0 duplicate、0 decode failure、0 application corruption、0 UHD overflow、0 queue drop。
-- 10,000-packet qualification 可由 detached runner 執行；最終結果應以該次 manifest 為準，不以 README 的中途狀態取代。
+- Board B 10,000-packet conducted qualification：10,000 TX、10,000 decode attempts、9,998 unique valid、2 PHY rejects、PER 0.02%；TX error、UHD overflow/timeout、queue drop、duplicate 與 application corruption 均為 0。缺號為 1973、6715；完整證據與可追溯限制記錄於 <code>validation/board-b-qualification-10000.json</code>。
 
 Unit tests 覆蓋：
 
@@ -679,7 +679,7 @@ Unit tests 覆蓋：
 
 ### 9.2 建議實驗順序
 
-1. 完成 single-user 10,000-packet conducted qualification。
+1. 在另一時間點重複 Board B 10,000-packet qualification，並使用新的 reject JSONL/IQ retention 判斷任何失敗的精確 PHY 子原因。
 2. 掃描 RX gain、attenuation、frequency offset 與 SNR，建立 PER waterfall。
 3. 逐步縮短 500 ms gap，找出 packetizer 與 decoder throughput 極限。
 4. 加入可控 CFO、Doppler rate、amplitude fade、短 pass window 與 burst traffic model。

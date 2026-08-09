@@ -169,6 +169,37 @@ class StreamVerifier {
             if (!decoded.header.crc_pass || !decoded.payload.crc_pass ||
                 !decoded.hop_sequence.pass) {
                 ++phy_failures_;
+                std::cout << "PHY REJECT sample=" << item.start_sample
+                          << " sample_time=" << std::fixed << std::setprecision(3)
+                          << static_cast<double>(item.start_sample) / rate_ << "s"
+                          << " header_crc=" << (decoded.header.crc_pass ? "PASS" : "FAIL")
+                          << " payload_crc=" << (decoded.payload.crc_pass ? "PASS" : "FAIL")
+                          << " hop_sequence=" << (decoded.hop_sequence.pass ? "PASS" : "FAIL")
+                          << " hop_residual=" << std::setprecision(1)
+                          << decoded.hop_sequence.max_abs_residual_hz << "Hz\n";
+                if (json_) {
+                    json_ << "{\"type\":\"phy_reject\""
+                          << ",\"channel\":" << options_.channel
+                          << ",\"window_start_sample\":" << item.start_sample
+                          << ",\"header_crc_pass\":"
+                          << (decoded.header.crc_pass ? "true" : "false")
+                          << ",\"payload_crc_pass\":"
+                          << (decoded.payload.crc_pass ? "true" : "false")
+                          << ",\"hop_sequence_pass\":"
+                          << (decoded.hop_sequence.pass ? "true" : "false")
+                          << ",\"header_crc_received\":"
+                          << static_cast<unsigned>(decoded.header.crc_received)
+                          << ",\"header_crc_calculated\":"
+                          << static_cast<unsigned>(decoded.header.crc_calculated)
+                          << ",\"payload_crc_received\":"
+                          << decoded.payload.crc_received
+                          << ",\"payload_crc_calculated\":"
+                          << decoded.payload.crc_calculated
+                          << ",\"hop_residual_hz\":"
+                          << decoded.hop_sequence.max_abs_residual_hz
+                          << "}\n" << std::flush;
+                }
+                write_failure(item, "phy");
                 return;
             }
             ++phy_valid_;

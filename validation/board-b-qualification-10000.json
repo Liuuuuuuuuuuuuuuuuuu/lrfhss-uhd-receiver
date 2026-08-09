@@ -1,0 +1,96 @@
+{
+  "schema": "lrfhss-autotx-trial-v1",
+  "timestamp_utc": "2026-08-09T13:24:14Z",
+  "completed_utc": "2026-08-09T18:46:20Z",
+  "board": "B",
+  "board_path": "path0 / 30 dB / RF A RX2",
+  "board_firmware_build": "7c8973e",
+  "port": "/dev/ttyACM0",
+  "usrp_serial": "8000304",
+  "channel": 0,
+  "frequency_hz": 923200000,
+  "sample_rate": 2500000,
+  "rx_gain_db": 0.0,
+  "packetizer": {
+    "type": "spectral_burst",
+    "pre_guard_ms": 60,
+    "post_guard_ms": 60,
+    "end_silence_ms": 200,
+    "detector_nfft": 32768,
+    "detector_step": 8192,
+    "detector_score_db": 35.0
+  },
+  "session_id_hex": "DBFF0919",
+  "first_sequence": 1467,
+  "last_sequence": 11466,
+  "requested_packets": 10000,
+  "transmitted_packets": 10000,
+  "decode_attempts": 10000,
+  "received_unique_packets": 9998,
+  "lost_packets": 2,
+  "packet_error_rate": 0.0002,
+  "success_rate": 0.9998,
+  "missing_sequences": [1973, 6715],
+  "missing_transmission_ordinals": [507, 5249],
+  "missing_timing_evidence": [
+    {
+      "sequence": 1973,
+      "previous_sequence": 1972,
+      "previous_window_start_sample": 2443695632,
+      "next_sequence": 1974,
+      "next_window_start_sample": 2453354000,
+      "interpolated_window_start_sample": 2448524816,
+      "interpolated_capture_time_sec": 979.409926
+    },
+    {
+      "sequence": 6715,
+      "previous_sequence": 6714,
+      "previous_window_start_sample": 25344906768,
+      "next_sequence": 6716,
+      "next_window_start_sample": 25354565136,
+      "interpolated_window_start_sample": 25349735952,
+      "interpolated_capture_time_sec": 10139.894381
+    }
+  ],
+  "decode_failures": 0,
+  "phy_rejected": 2,
+  "duplicates": 0,
+  "application_failures": 0,
+  "tx_errors": 0,
+  "uhd_overflows": 0,
+  "uhd_timeouts": 0,
+  "dropped_decode_jobs": 0,
+  "received_samples": 48308487240,
+  "actual_tx_window_sec": 19317.49533700943,
+  "receiver_elapsed_sec": 19323.5,
+  "gross_app_goodput_bps": 132.455,
+  "deterministic_data_rate_bps": 49.7,
+  "receiver_exit_code": 0,
+  "cause_assessment": {
+    "classification": "phy_validation_rejection",
+    "confidence": "high",
+    "evidence": [
+      "The board TX counter advanced by exactly 10000 and reported zero TX errors.",
+      "The receiver formed exactly 10000 decode work items with zero queue drops.",
+      "UHD reported zero overflow and zero timeout events.",
+      "The decoder reported zero exceptions, two PHY rejects and exactly two sequence gaps.",
+      "All 9998 accepted packets passed PHY CRC, application CRC32C and uniqueness checks."
+    ],
+    "ruled_out": [
+      "board-side transmit failure",
+      "UHD transport overflow or timeout",
+      "decode queue overflow",
+      "legacy fixed-window boundary truncation",
+      "application payload corruption or duplicate accounting"
+    ],
+    "unresolved_subcause": "The 2026-08-09 receiver only counted aggregate PHY rejects. It did not record which of Header CRC, Payload CRC or hop-sequence validation failed for each rejected window.",
+    "retention_limitation": "Rejected IQ windows were not saved, so the two subcauses cannot be reconstructed after the run. Timing values above are interpolated from adjacent accepted packets and are not retained reject-window timestamps."
+  },
+  "source_artifacts_not_committed": [
+    "outputs/qualification/board-b-20260809T132414Z.manifest.json",
+    "outputs/qualification/board-b-20260809T132414Z.jsonl",
+    "outputs/qualification/board-b-20260809T132414Z.log",
+    "outputs/qualification/qualification-10000-20260809T132414Z.launcher.log"
+  ],
+  "qualification_status": "pass_with_two_phy_rejects"
+}
