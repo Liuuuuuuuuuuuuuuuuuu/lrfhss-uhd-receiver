@@ -159,6 +159,13 @@ python3 scripts/run_autotx_trial.py --port /dev/ttyACM0 --board B \
   --channel 0 --packets 10000 --gain 0
 ```
 
+需要脫離目前終端長時間執行時：
+
+```bash
+bash scripts/start_qualification.sh 10000
+bash scripts/qualification_status.sh
+```
+
 腳本會先 STOP、記錄 TX counter，等 UHD ready 後 START，在指定窗口結束後 STOP，最後輸出 JSONL、log 與 manifest。純上電 autonomous 行為與精確 PER 計量因此能分開驗證。
 
 ## 專案內容
