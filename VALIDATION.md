@@ -194,3 +194,60 @@ new uplinks. LoRaWAN Class A receive timing, retransmission backoff, regional
 parameters and local regulation are separate constraints. The 300–900 ms range
 is therefore explicitly an irregular-arrival receiver test, not a claimed
 LoRaWAN or OTA-compliant transmission schedule.
+
+## Tight random-gap packetizer sweep
+
+The next conducted sweep shortened only the random post-packet wait while
+retaining per-transmission random hopping. Its purpose was to locate and then
+remove the receiver packetizer boundary, not to claim that any particular gap
+is mandated by LoRaWAN. The curated record is
+`validation/board-b-tight-gap-sweep.json`.
+
+| Configured random gap | Packetizer end silence | TX / valid unique | PHY reject | PER | Result |
+|---:|---:|---:|---:|---:|---|
+| 250–500 ms | 200 ms | 100 / 100 | 0 | 0% | PASS |
+| 220–400 ms | 200 ms | 100 / 100 | 0 | 0% | PASS |
+| 180–350 ms | 200 ms | 100 / 72 | 11 | 28% | boundary failure |
+| 180–350 ms | 150 ms | 100 / 100 | 0 | 0% | PASS |
+| 150–300 ms | 120 ms | 100 / 100 | 0 | 0% | PASS |
+
+All trials used Board B on path0 / 30 dB / RF A RX2, 923.2 MHz, 2.5 MS/s,
+channel 0 and 0 dB B210 gain. Every trial had zero board TX errors, UHD
+overflow/timeouts, decode-queue drops and application failures. The final
+150–300 ms trial observed a true minimum metadata gap of 153 ms, decoded all
+100 packets, exercised 88 distinct hop IDs and reached 149.031 bit/s gross
+32-byte application goodput.
+
+The failed 180–350 / 200 ms trial isolates the boundary mechanism:
+
+- all ten 180–189 ms transitions and all five 190–199 ms transitions lost the
+  following packet;
+- both observed 200–209 ms transitions lost the following packet, whereas all
+  five 210–219 ms transitions preserved it;
+- all 11 rejected jobs passed Header CRC and Payload CRC but failed hop-sequence
+  validation with 0.96–1.40 MHz residuals;
+- the 11 retained reject files occupy 63–129 MB each, approximately two to four
+  packet durations, which is consistent with adjacent RF bursts entering one
+  decode job;
+- TX errors, UHD loss, queue pressure and application corruption were all zero.
+
+The 207 ms minimum shown by accepted packet metadata in that failed trial is
+survivor-biased: gap metadata is available only after a packet is accepted.
+Reconstructing the deterministic transmitter schedule from session and sequence
+shows that the missing packets are associated with the sub-210 ms boundaries.
+
+The receiver now exposes `--packetizer-end-silence`; its default remains 200 ms
+for backward compatibility. Reducing only this receiver parameter to 150 ms,
+without changing the 180–350 ms transmitter firmware or conducted path,
+restored 100/100. A second profile then passed 100/100 at 150–300 ms with a
+120 ms threshold. The tested operating rule is therefore:
+
+- 200 ms closing threshold for configured gaps of at least 220 ms;
+- 150 ms closing threshold for configured gaps of at least 180 ms;
+- 120 ms closing threshold for configured gaps of at least 150 ms.
+
+This margin absorbs the 13.1072 ms FFT window and 3.2768 ms detector step. It is
+an empirically validated receiver configuration rule, not a universal protocol
+constant. Each sweep point contains 100 conducted single-transmitter packets;
+long-duration PER, OTA fading and overlapping multi-user traffic still require
+separate qualification.

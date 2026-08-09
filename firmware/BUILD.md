@@ -44,6 +44,7 @@ detach the other board with `usbipd`, then run:
 bash scripts/flash_autotx_firmware.sh B
 bash scripts/flash_autotx_firmware.sh B random
 bash scripts/flash_autotx_firmware.sh B random-250
+bash scripts/flash_autotx_firmware.sh B random-150
 ```
 
 Reattach the control board after flashing. The firmware starts transmitting

@@ -257,7 +257,7 @@ LoRa Alliance RP002-1.0.5 定義 LR-FHSS 僅用於 uplink，標準 LoRaWAN profi
 | 32-byte 上層內容 | 自訂 LF/version/session/sequence/PRBS/CRC32C | LoRaWAN PHYPayload / MAC frame | 建立可觀測的 packet truth 與 corruption check |
 | LoRaWAN MAC | 無 | MHDR、FHDR、DevAddr、FCnt、FPort、MIC 等 | 現階段不讓 join、keys、network server 混入 PHY bring-up |
 | 安全性 | 無加密、無認證；CRC 只偵錯 | LoRaWAN network/application security | bench validation 不把 CRC 誤當 authentication |
-| Channel / duty rules | 固定 923.2 MHz；fixed 500 ms 或 random 300–900 ms gap | 沒有通用固定新 uplink interval；依 MAC 流程、地區參數與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
+| Channel / duty rules | 固定 923.2 MHz；fixed 500 ms 或受控 random 150–900 ms gap profiles | 沒有通用固定新 uplink interval；依 MAC 流程、地區參數與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
 
 因此更精確的描述是：
 
@@ -317,7 +317,7 @@ receiver 分成 producer 與 decoder worker：
 | activity score | FFT peak power / median-bin power | — |
 | threshold | 35 dB | — |
 | pre-guard | 60 ms | 150,000 samples |
-| end silence | 200 ms | 500,000 samples |
+| end silence | 200 ms（預設，可調） | 500,000 samples |
 | post-guard | 60 ms | 150,000 samples |
 | minimum burst | 500 ms | 1,250,000 samples |
 
@@ -329,10 +329,19 @@ receiver 分成 producer 與 decoder worker：
 4. score 超過 35 dB 即視為 active LR-FHSS-like carrier。
 5. 第一個 active frame 出現時，burst start 回溯 60 ms。
 6. 每次 active frame 都更新 <code>last_active_end</code>。
-7. 若從最後 active frame 起已連續 200 ms 沒有 activity，封包結束。
+7. 若從最後 active frame 起已連續達到設定的 end-silence 沒有 activity，封包結束；預設 200 ms。
 8. 輸出到 <code>last_active_end + 60 ms</code>，建立一個 decode job。
 
-因為 LR-FHSS packet 內的 hop transition 幾乎連續，而目前兩包之間刻意保留 500 ms silence，200 ms closing threshold 可以把一整包的多個 frequencies 組在一起，又不會與下一包黏合。60 ms guards 則吸收 FFT frame、threshold crossing 與 filter edge 的不確定性。
+因為 LR-FHSS packet 內的 hop transition 幾乎連續，closing threshold 可以把一整包的多個 frequencies 組在一起。它同時必須低於最短 inter-packet gap，並為 13.1072 ms FFT window 與 3.2768 ms detector step 保留餘量；否則相鄰封包會黏成同一個 decode job。60 ms guards 則吸收 FFT frame、threshold crossing 與 filter edge 的不確定性。
+
+預設 200 ms 保留供既有 500 ms 與 gap 至少 220 ms 的測試使用。tight-gap conducted sweep 已驗證以下配對：180–350 ms gap 搭配 150 ms threshold，以及 150–300 ms gap 搭配 120 ms threshold，兩者皆為 100/100。設定方式：
+
+~~~bash
+./build/lrfhss_rx --uhd --stream --expect-autotx \
+  --packetizer-end-silence 0.12 [其他 UHD 參數]
+~~~
+
+這個參數不會由 RF 自動推斷；實驗 manifest 必須記錄它，並且要和發射端最短 gap 一起解讀。完整失敗/修正對照在 <code>validation/board-b-tight-gap-sweep.json</code>。
 
 這個 packetizer 是 activity-based，不知道 Header 或 sequence。它解決目前單一發射端、具有明確 inter-packet silence 的邊界問題，但尚不能把同時間重疊的多個使用者分離；多對一階段需要加入 time-frequency track association、Header candidate clustering 或 SIC，而不能只沿用現在的單一 burst buffer。
 
@@ -601,7 +610,8 @@ Board B 只接電源、不連 serial data 也會在上電 3 秒後自行發送�
 ~~~bash
 python3 scripts/run_autotx_trial.py \
   --port /dev/ttyACM0 --board B --channel 0 \
-  --packets 10000 --gain 0
+  --packets 10000 --gain 0 \
+  --packetizer-end-silence-ms 200
 ~~~
 
 需要脫離目前 terminal：
@@ -638,6 +648,7 @@ trial controller 的時序是：
 - dynamic spectral packetizer 150-packet phase-coverage regression：150 TX、150 decode attempts、150 unique、0 loss、0 duplicate、0 decode failure、0 application corruption、0 UHD overflow、0 queue drop。
 - Board B 10,000-packet conducted qualification：10,000 TX、10,000 decode attempts、9,998 unique valid、2 PHY rejects、PER 0.02%；TX error、UHD overflow/timeout、queue drop、duplicate 與 application corruption 均為 0。缺號為 1973、6715；完整證據與可追溯限制記錄於 <code>validation/board-b-qualification-10000.json</code>。
 - Board B random-hop/random-gap regression：200 TX、200 decode attempts、200 unique valid、0 loss；涵蓋 161 個 hop IDs（觀測 5–382）與 304–898 ms gaps，payload/Header hop mismatch、PHY reject、TX/UHD/queue/application error 全為 0。紀錄於 <code>validation/board-b-random-hop-gap-200.json</code>。
+- tight random-gap packetizer sweep：200 ms threshold 在 250–500 與 220–400 ms gap 均為 100/100；降到 180–350 ms 時因 burst 合併僅 72/100。只把 receiver threshold 改成 150 ms 後恢復 100/100，進一步以 120 ms threshold 接收 150–300 ms gap 亦為 100/100（實測最短 153 ms）。所有成功組合均為 0 PHY reject、0 UHD/queue/application error；紀錄於 <code>validation/board-b-tight-gap-sweep.json</code>。
 
 Unit tests 覆蓋：
 
