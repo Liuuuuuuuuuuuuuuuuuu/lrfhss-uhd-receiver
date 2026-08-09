@@ -15,12 +15,14 @@ Build both images:
 ```bash
 bash scripts/build_autotx_firmware.sh
 bash scripts/build_autotx_firmware.sh random
+bash scripts/build_autotx_firmware.sh random-250
 ```
 
 The script writes board-specific binaries under `build/firmware-A` and
 `build/firmware-B` for the fixed 500 ms / hop `0x13A` baseline, and under
 `build/firmware-random-A` / `build/firmware-random-B` for per-packet random
-hop IDs and 300–900 ms random gaps. Build tags include `_dirty` when the source
+hop IDs and 300–900 ms random gaps. The `random-250`, `random-220` and
+`random-180` profiles are controlled packetizer-boundary sweeps. Build tags include `_dirty` when the source
 tree has uncommitted changes. The conducted mapping is:
 
 - Board B `/dev/ttyACM0` -> path0 / 30 dB -> RF A/RX2, UHD channel 0
@@ -39,6 +41,7 @@ detach the other board with `usbipd`, then run:
 ```bash
 bash scripts/flash_autotx_firmware.sh B
 bash scripts/flash_autotx_firmware.sh B random
+bash scripts/flash_autotx_firmware.sh B random-250
 ```
 
 Reattach the control board after flashing. The firmware starts transmitting

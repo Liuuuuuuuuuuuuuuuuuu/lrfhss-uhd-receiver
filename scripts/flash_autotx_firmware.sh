@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -lt 1 || $# -gt 2 || ! "$1" =~ ^[AB]$ || ! "${2:-fixed}" =~ ^(fixed|random)$ ]]; then
-  echo "usage: $0 A|B [fixed|random]" >&2
+if [[ $# -lt 1 || $# -gt 2 || ! "$1" =~ ^[AB]$ ||
+      ! "${2:-fixed}" =~ ^(fixed|random|random-250|random-220|random-180)$ ]]; then
+  echo "usage: $0 A|B [fixed|random|random-250|random-220|random-180]" >&2
   exit 2
 fi
 

@@ -19,8 +19,20 @@ case "$profile" in
     profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=300UL -DAUTOTX_GAP_MAX_MS=900UL'
     output_prefix='firmware-random'
     ;;
+  random-250)
+    profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=250UL -DAUTOTX_GAP_MAX_MS=500UL'
+    output_prefix='firmware-random-250'
+    ;;
+  random-220)
+    profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=220UL -DAUTOTX_GAP_MAX_MS=400UL'
+    output_prefix='firmware-random-220'
+    ;;
+  random-180)
+    profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=180UL -DAUTOTX_GAP_MAX_MS=350UL'
+    output_prefix='firmware-random-180'
+    ;;
   *)
-    echo "usage: $0 [fixed|random]" >&2
+    echo "usage: $0 [fixed|random|random-250|random-220|random-180]" >&2
     exit 2
     ;;
 esac
@@ -31,7 +43,7 @@ for board in A B; do
   arduino-cli compile \
     --fqbn "$fqbn" \
     --build-path "$output" \
-    --build-property "compiler.cpp.extra_flags=-DAUTOTX_BOARD_ID=$board -DAUTOTX_BUILD_TAG=${build_id}_${profile} $profile_flags" \
+    --build-property "compiler.cpp.extra_flags=-DAUTOTX_BOARD_ID=$board -DAUTOTX_BUILD_TAG=${build_id}_${profile//-/_} $profile_flags" \
     "$sketch"
 done
 

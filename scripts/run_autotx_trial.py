@@ -157,11 +157,13 @@ def main() -> int:
             if args.packets is not None:
                 target_tx_ok = int(before["tx_ok"]) + args.packets
                 completed = 0
+                gap_min_sec = float(before.get("gap_min_ms", 500)) / 1000.0
+                final_poll_sec = min(0.2, max(0.02, gap_min_sec / 3.0))
                 while True:
                     remaining = args.packets - completed
-                    # Poll coarsely during a long run, then inside the 500 ms
-                    # inter-packet gap near the target so STOP is exact.
-                    delay = min(10.0, max(0.2, (remaining - 1) * 1.5))
+                    # Poll coarsely during a long run, then well inside the
+                    # configured minimum gap near the target so STOP is exact.
+                    delay = min(10.0, max(final_poll_sec, (remaining - 1) * 1.5))
                     time.sleep(delay)
                     progress = read_status(board)
                     completed = int(progress["tx_ok"]) - int(before["tx_ok"])
