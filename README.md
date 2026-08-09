@@ -617,7 +617,8 @@ python3 scripts/run_autotx_trial.py \
 需要脫離目前 terminal：
 
 ~~~bash
-bash scripts/start_qualification.sh 10000
+# 第二個參數是 packetizer end-silence，單位 ms
+bash scripts/start_qualification.sh 10000 200
 bash scripts/qualification_status.sh
 ~~~
 
