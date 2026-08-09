@@ -86,6 +86,7 @@ def main() -> int:
     parser.add_argument("--gain", type=float, default=0.0)
     parser.add_argument("--lead", type=float, default=2.0)
     parser.add_argument("--tail", type=float, default=4.0)
+    parser.add_argument("--packetizer-end-silence-ms", type=float, default=200.0)
     parser.add_argument("--output-dir", default="outputs/autotx")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, handle_termination)
@@ -95,6 +96,8 @@ def main() -> int:
         parser.error("--seconds must be positive")
     if args.packets is not None and args.packets <= 0:
         parser.error("--packets must be positive")
+    if args.packetizer_end_silence_ms <= 0:
+        parser.error("--packetizer-end-silence-ms must be positive")
 
     project = Path(__file__).resolve().parents[1]
     output_dir = project / args.output_dir
@@ -119,6 +122,7 @@ def main() -> int:
             "--images", str(project / "uhd_images"),
             "--channel", str(args.channel), "--antenna", "RX2",
             "--freq", "923.2e6", "--rate", "2.5e6", "--gain", str(args.gain),
+            "--packetizer-end-silence", str(args.packetizer_end_silence_ms / 1000.0),
             "--jsonl", str(events_path),
             "--failure-dir", str(failure_dir),
         ]
@@ -246,6 +250,7 @@ def main() -> int:
         "frequency_hz": 923_200_000,
         "sample_rate": 2_500_000,
         "rx_gain_db": args.gain,
+        "packetizer_end_silence_ms": args.packetizer_end_silence_ms,
         "transmitter_profile": {
             "random_hop": before.get("random_hop"),
             "gap_min_ms": before.get("gap_min_ms"),

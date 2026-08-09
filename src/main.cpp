@@ -51,6 +51,7 @@ struct Options {
     double duration = 2.0;
     double window_sec = 3.0;
     double step_sec = 1.5;
+    double packetizer_end_silence_sec = 0.20;
     double run_seconds = 0.0;
     int repeat = 1;
     std::size_t channel = 0;
@@ -64,6 +65,7 @@ void usage(const char* executable) {
         << "Window:  " << executable << " --uhd [--channel 0] [--duration 2] [--repeat 0]\n"
         << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
         << "          [--run-seconds 60] [--jsonl events.jsonl]\n"
+        << "          [--packetizer-end-silence 0.20]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
         << "Continuous mode packetizes RF bursts by default; --fixed-windows keeps the legacy slicer.\n";
@@ -95,6 +97,9 @@ Options parse(int argc, char** argv) {
         else if (arg == "--duration") options.duration = std::stod(value(i));
         else if (arg == "--window") options.window_sec = std::stod(value(i));
         else if (arg == "--step") options.step_sec = std::stod(value(i));
+        else if (arg == "--packetizer-end-silence") {
+            options.packetizer_end_silence_sec = std::stod(value(i));
+        }
         else if (arg == "--run-seconds") options.run_seconds = std::stod(value(i));
         else if (arg == "--repeat") options.repeat = std::stoi(value(i));
         else if (arg == "--queue-depth") options.queue_depth = std::stoul(value(i));
@@ -109,6 +114,9 @@ Options parse(int argc, char** argv) {
         throw std::runtime_error("stream window/step must satisfy 0 < step <= window");
     }
     if (options.queue_depth == 0) throw std::runtime_error("--queue-depth must be positive");
+    if (options.packetizer_end_silence_sec <= 0.0) {
+        throw std::runtime_error("--packetizer-end-silence must be positive");
+    }
     return options;
 }
 
@@ -409,8 +417,10 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
         packetizer.detector_nfft = decoder_config.detector_nfft;
         packetizer.detector_step = decoder_config.detector_step;
         packetizer.detector_score_db = decoder_config.detector_score_db;
+        packetizer.end_silence_sec = options.packetizer_end_silence_sec;
         assembler.emplace(packetizer);
-        std::cerr << "UHD packetizer: spectral bursts, pre/post guard=60 ms, end silence=200 ms\n";
+        std::cerr << "UHD packetizer: spectral bursts, pre/post guard=60 ms, end silence="
+                  << options.packetizer_end_silence_sec * 1000.0 << " ms\n";
     } else {
         std::cerr << "UHD packetizer: fixed windows " << options.window_sec
                   << " s / step " << options.step_sec << " s\n";
