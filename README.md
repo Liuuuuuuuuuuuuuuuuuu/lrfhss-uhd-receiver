@@ -1,187 +1,716 @@
-# LR-FHSS C++ / UHD receiver
+# LR-FHSS C++ / UHD realtime receiver
 
-這是既有 MATLAB decoder 的 WSL2 C++20 移植版。檔案回放與 USRP B210 即時擷取共用同一條解碼路徑：
+這個專案把既有 MATLAB LR-FHSS decoder 移植成可在 WSL2 執行的 C++20 receiver，並建立一條可重複量測的實體閉環：
 
-`cf32/UHD -> hop detector -> GMSK soft demod -> Header -> Payload FEC -> CRC -> dewhitening`
+~~~text
+LR1121 autonomous transmitter
+    -> conducted RF path / attenuator
+    -> USRP B210
+    -> UHD continuous complex-IQ stream
+    -> dynamic RF-burst packetizer
+    -> LR-FHSS PHY decoder
+    -> 32-byte application payload verifier
+    -> JSONL / PER / loss / duplicate / corruption statistics
+~~~
 
-## 1. 在 WSL2 建置
+目前目標是先完成單一發射端對單一接收端的 conducted validation，再改用天線驗證空氣介面，最後擴充成多個 LR1121 對單一 B210，以及加入 LEO pass 的 Doppler、短時間窗口與流量排程模型。
 
-Ubuntu 需要 CMake、C++ compiler、FFTW3f 與 UHD development package：
+> **重要定位：本專案目前是 LR-FHSS 裸 PHY（bare-PHY）實驗鏈，不是完整 LoRaWAN end device 或 gateway。**
+>
+> LR1121 確實使用硬體內建的 LR-FHSS frame builder 產生 GMSK、跳頻、Header、FEC、whitening 與 PHY CRC；但我們刻意採用與原 MATLAB 樣本一致的非 LoRaWAN profile，再在 32-byte PHYPayload 中放入自訂的驗證資料。詳細差異見「與官方 LoRaWAN LR-FHSS 的差異」。
 
-```bash
+## 系統邊界：每一層實際負責什麼
+
+| 層級 | 本專案負責 | RadioLib / LR1121 負責 | USRP / UHD 負責 |
+|---|---|---|---|
+| 應用測試資料 | 建立 32-byte、不重複且可驗證的 payload；統計遺失、重複、亂序與 silent corruption | 將這 32 bytes 當成 PHY payload | 不解析內容 |
+| LR-FHSS 發射 PHY | 選擇 frequency、power、BW、CR、grid 與韌體發送節奏 | 建立 Header、Header CRC、payload CRC、whitening、FEC、interleaving、fragment、hop sequence 與 GMSK RF waveform | 不參與發射 |
+| RF 接收 | 選擇 B210 channel、center frequency、sample rate、gain 與 RX2 port | 不參與；LR1121 本身沒有在本專案中接收 LR-FHSS | 將 RF 下變頻並取樣，透過 UHD 交付連續複數 IQ |
+| IQ 組包 | 實作頻譜 activity detector、前後 guard、silence-based packet boundary 與 decode queue | 不參與 | 持續提供 IQ，回報 overflow / timeout |
+| LR-FHSS 接收 PHY | 完整 C++ 軟體解碼：hop detection、GMSK soft demod、sync、Header/Payload FEC、CRC、dewhitening、hop-sequence validation | 不參與接收解碼 | 不解析 LR-FHSS |
+| 結果判定 | 同時要求 PHY CRC、hop sequence、自訂 CRC32C 與 PRBS 全部正確 | 提供發射端 TX counter 與 radio status | 提供接收 sample 與 transport health counters |
+
+~~~mermaid
+flowchart LR
+    A["STM32 firmware<br/>32-byte test payload"] --> B["RadioLib 7.6.0<br/>LR_FHSS_BUILD_FRAME"]
+    B --> C["LR1121<br/>GMSK + FEC + hopping + RF"]
+    C --> D["30 dB conducted path"]
+    D --> E["USRP B210<br/>RF to sc16"]
+    E --> F["UHD<br/>fc32 continuous stream"]
+    F --> G["SpectralBurstAssembler<br/>dynamic packet boundary"]
+    G --> H["C++ LR-FHSS decoder"]
+    H --> I["PHY CRC + hop check"]
+    I --> J["32-byte app verifier<br/>CRC32C + PRBS + sequence"]
+    J --> K["JSONL / PER / diagnostics"]
+~~~
+
+## 1. 目前實驗硬體與接線
+
+### 1.1 硬體
+
+- 兩套 Semtech LR1121DVK1TCKS + NUCLEO-L476RG。
+- 一台 Ettus USRP B210，serial <code>8000304</code>。
+- WSL2 Ubuntu 執行 transmitter control、UHD capture 與 C++ decoder。
+- conducted 階段使用固定 RF path 與總衰減 30 dB。
+
+目前接線固定為：
+
+| 發射板 | Linux serial | RF path | 衰減 | B210 input | UHD 參數 |
+|---|---|---|---:|---|---|
+| Board B | <code>/dev/ttyACM0</code> | path0 | 30 dB | RF A / RX2 | <code>--channel 0 --antenna RX2</code> |
+| Board A | <code>/dev/ttyACM1</code> | path1 | 20 + 10 dB | RF B / RX2 | <code>--channel 1 --antenna RX2</code> |
+
+Board B 已燒錄 autonomous firmware，正在用於 packet-counted qualification。Board A 可透過既有 bench serial protocol 做單次閉環；repository 同時可建立 A/B 兩份 autonomous image，但不能只因 image 已產生就假設板上已燒錄該版本。
+
+### 1.2 安全與法規
+
+conducted 測試時，LR1121 與 B210 之間必須維持足夠衰減，避免直接將發射功率灌入 B210。切換成天線前，必須另行確認所在地可用頻段、功率、占空比、天線增益與 channel plan；本專案的 <code>923.2 MHz</code> bench 設定不等於宣告通過任何地區的 LoRaWAN 或射頻法規要求。
+
+## 2. 發射端實作
+
+發射端主要程式是 <code>firmware/lr1121_autotx/lr1121_autotx.ino</code>。目標板為 LR1121DVK1TCKS shield 搭配 NUCLEO-L476RG，已驗證 pin map：
+
+| LR1121 signal | NUCLEO pin |
+|---|---|
+| NSS | D7 |
+| IRQ | D5 |
+| RESET | A0 |
+| BUSY | D3 |
+| RF switch | DIO5 / DIO6 |
+
+建置環境固定為 Arduino CLI 1.5.1、STM32 Arduino core 2.12.0、RadioLib 7.6.0；詳見 <code>firmware/BUILD.md</code>。
+
+### 2.1 我們設定給 LR1121 的 PHY 參數
+
+韌體呼叫 RadioLib 的 <code>beginLRFHSS(...)</code>，目前參數如下：
+
+| 參數 | 目前值 | 來源與意義 |
+|---|---:|---|
+| RF center frequency | 923.2 MHz | 與原始 MATLAB IQ 樣本及 B210 center frequency 對齊 |
+| TX power | -9 dBm | conducted bench 的保守發射功率 |
+| Modulation | GMSK | RadioLib frame builder 固定使用 LR-FHSS GMSK |
+| Gaussian shaping | BT = 1.0 | RadioLib / LR1121 LR-FHSS modulation setting |
+| Raw modulation bit rate | 約 488.28 bit/s | LR1121 LR-FHSS 固定 physical modulation rate |
+| Grid | FCC / wide grid | <code>narrowGrid=false</code>，間距 25.390625 kHz |
+| Occupied hopping BW code | 9 | 1574.2 kHz |
+| Payload coding rate | 5/6 | RadioLib code 0 |
+| Header replicas | 3 | RadioLib <code>setLrFhssConfig</code> 預設值 |
+| Hop sequence ID | 0x13A (314) | RadioLib 預設值；目前每包固定 |
+| Frequency hopping | enabled | RadioLib 在 <code>LR_FHSS_BUILD_FRAME</code> 中啟用 |
+| Sync word | 0x12AD101B | RadioLib LR11x0 LR-FHSS 預設；與 MATLAB reference 一致 |
+| Device frequency offset | 0 | frame-builder 參數 |
+| Reference clock | XTAL | 此 E655V01A board 使用 XTAL，因此 <code>tcxoVoltage=0.0</code> |
+
+C++ decoder 使用 <code>488.28125 bit/s = 2.5 MS/s / 5120</code>，以便與原 MATLAB timing model 完全一致。RadioLib 常數以約 488.282 bit/s 表示；兩者相差約 1.8 ppm，conducted 實測不影響 32-byte packet decoding。
+
+### 2.2 RadioLib 與 LR1121 底層替我們完成什麼
+
+MCU 並沒有自行逐 bit 合成 RF waveform。<code>radio.transmit(payload, 32)</code> 的關鍵路徑是：
+
+1. RadioLib 將目前的 Header count、CR、grid、hopping flag、BW、hop sequence ID、device offset 與 32-byte payload 組成 <code>LR_FHSS_BUILD_FRAME</code> SPI command。
+2. LR1121 內部 frame builder 建立 LR-FHSS PHY frame。
+3. LR1121 產生 PHY Header 與 Header CRC-8。
+4. LR1121 對 payload 加上 LR-FHSS CRC-16、whitening、convolutional FEC、puncturing 與 interleaving。
+5. LR1121 將 coded payload 切成 hopping fragments，依 pseudo-random hopping sequence 選頻。
+6. LR1121 以 GMSK / BT=1.0 發射各 Header replica 與 payload fragment。
+7. RadioLib blocking transmit 等待 TX_DONE 或 timeout，再將 radio status 回傳韌體。
+
+所以 README 中提到的 FEC、interleaving 與 PHY CRC，在「發射端」是由 LR1121 frame builder 產生；我們的 MCU 韌體負責的是參數、32-byte 內容、發送節奏、錯誤計數與控制狀態。
+
+### 2.3 Autonomous 發送狀態機
+
+板子不需要 USB serial data 才能工作：
+
+1. 上電後初始化 LR1121。
+2. 等待 3 秒，讓供電與 RF path 穩定。
+3. 建立下一個 32-byte payload。
+4. 呼叫 blocking <code>radio.transmit</code>。
+5. 只有 TX 成功時才增加 <code>tx_ok</code> 與 sequence。
+6. TX 結束後保留 500 ms RF silence。
+7. 重複 3–6。
+
+500 ms gap 是目前單發射端 qualification 的實驗設計，不是 LR-FHSS 或 LoRaWAN 標準要求。它讓接收端能可靠判定 packet boundary，也讓控制程式能在兩包之間精確 STOP。未來追求最大化 LEO 上傳量時，這個 gap 必須逐步縮短，並同步重做 packetizer 與碰撞測試。
+
+韌體啟用 10 秒 independent watchdog。Serial 115200 baud 僅是可選的診斷控制面：
+
+| 指令 | 行為 |
+|---|---|
+| <code>START</code> | 啟用發送，下一包立即排程 |
+| <code>STOP</code> | 禁止排程新封包；不能中斷已開始的 blocking TX |
+| <code>STATUS</code> | 回報 board、build、session、next sequence、TX 成功/錯誤與最後 radio code |
+| <code>PING</code> | 檢查 serial control path |
+
+Serial command 只在 transmission 之間處理；它不是空中協議，也不參與 LR-FHSS payload。
+
+### 2.4 自訂 32-byte application payload
+
+為了讓每個 packet 都能獨立判斷來源、遺失與內容正確性，我們沒有一直送同一串 bytes，而是定義了版本 1 的測試 payload。所有多位元整數皆使用 big-endian：
+
+| Byte offset | 長度 | 欄位 | 說明 |
+|---:|---:|---|---|
+| 0–1 | 2 | magic | ASCII <code>LF</code> |
+| 2 | 1 | version | 目前為 1 |
+| 3 | 1 | board ID | ASCII <code>A</code> 或 <code>B</code> |
+| 4–7 | 4 | session ID | MCU UID、Flash boot counter 與 board ID 混合後的 32-bit session |
+| 8–11 | 4 | sequence | 每次成功 TX 後遞增；同一 session 從 0 開始 |
+| 12–15 | 4 | TX tick | 建立 payload 時的 MCU <code>millis()</code> |
+| 16–27 | 12 | deterministic PRBS | 由 board/session/sequence seed 的 xorshift32 pattern |
+| 28–31 | 4 | CRC32C | 對 bytes 0–27 計算，Castagnoli reflected polynomial <code>0x82F63B78</code> |
+
+session ID 的目的只是區分 reboot 前後的 sequence space，不是密碼學身分或防偽機制。PRBS 讓不同 bit pattern 都能被覆蓋；CRC32C 則是 PHY CRC 之外的 application-level end-to-end check。
+
+接收成功必須同時滿足：
+
+- LR-FHSS Header CRC-8 正確。
+- LR-FHSS payload CRC-16 正確。
+- 實測 hop frequencies 符合 Header 宣告的 sequence。
+- application magic、version、deterministic PRBS 與 CRC32C 正確。
+
+sequence 搭配 board ID 與 session ID，可分辨 packet loss、duplicate、out-of-order 與 reboot，避免把重複解碼誤算成新資料。
+
+## 3. 空中 LR-FHSS frame：目前實際送了什麼
+
+### 3.1 Generic LR-FHSS physical structure
+
+接收器依照目前 LR1121 輸出的 frame model 解碼：
+
+~~~text
+Header replica 1
+Header replica 2
+Header replica 3
+Payload fragment 1
+...
+Payload fragment 7
+~~~
+
+每個 physical Header 是 114 bits：
+
+~~~text
+2-bit preamble
++ 40 interleaved convolutional-coded Header bits
++ 32-bit sync word
++ 40 interleaved convolutional-coded Header bits
+= 114 bits
+~~~
+
+Header 的 40 information bits 由 32-bit PHDR 與 8-bit CRC 組成。下表列出完整 40-bit decoded Header word；前 32 bits 是 PHDR，最後 8 bits 是 PHDR CRC：
+
+| 位元數 | 欄位 | 本次值 |
+|---:|---|---:|
+| 8 | payload length | 32 |
+| 3 | modulation | 0 = GMSK |
+| 2 | coding rate | 0 = 5/6 |
+| 1 | grid | 0 = FCC / 25.390625 kHz |
+| 1 | hopping enabled | 1 |
+| 4 | bandwidth code | 9 = 1574.2 kHz |
+| 9 | hop sequence ID | 314 / 0x13A |
+| 2 | sync index / Header-count encoding | 2；目前 decoder 依此推得 3 replicas |
+| 2 | future use | 0 |
+| 8 | Header CRC-8 | 對前 32 bits 計算；目前向量為 0xAF |
+
+Header 使用 rate-1/2 tail-biting convolutional code 與固定 interleaver。接收端會嘗試所有 16 個 tail-biting 起始 state，再以 Header CRC 與 path metric 選出最佳候選。
+
+Payload 的 physical processing model是：
+
+~~~text
+32 application bytes
+-> LR-FHSS whitening
+-> append 2-byte LR-FHSS CRC-16
+-> append 6 zero tail bits
+-> rate-1/3 convolutional encoding
+-> CR 5/6 puncturing
+-> payload interleaving
+-> split into fragments, up to 48 coded bits per fragment
+-> prepend 2 guard/preamble bits to each fragment
+-> hop and GMSK transmit
+~~~
+
+對目前 32 bytes / CR 5/6：
+
+- FEC input：<code>(32 + 2) * 8 + 6 = 278 bits</code>。
+- Rate-1/3 mother code：<code>278 * 3 = 834 bits</code>。
+- CR 5/6 puncturing 後：334 coded bits。
+- 每 fragment 最多 48 coded bits，因此需要 7 個 payload fragments。
+- 加上 3 個 Header replicas，接收器預期共偵測 10 個 hops。
+- 依實際有效 bits 計算，RF airtime 約 1.41 秒；再加韌體的 500 ms gap 與 radio/MCU overhead，目前每包週期約 1.9 秒。
+
+### 3.2 與官方 LoRaWAN LR-FHSS 的差異
+
+LoRa Alliance RP002-1.0.5 定義 LR-FHSS 僅用於 uplink，標準 LoRaWAN profile 使用 488 Hz instantaneous bandwidth、102.4 ms payload fragment、233.472 ms PHY Header，並指定可互通的 sync、CR、Header repetition、regional bandwidth 與 hopping rules。
+
+本專案目前不宣稱 LoRaWAN compliance，差異如下：
+
+| 項目 | 本專案目前設定 | LoRaWAN RP002-1.0.5 profile | 為何目前這樣選 |
+|---|---|---|---|
+| PHY 類型 | LR1121 generic LR-FHSS frame | LoRaWAN LR-FHSS uplink | 先隔離並驗證純 PHY receiver |
+| Sync word | <code>0x12AD101B</code> | <code>0x2C0F7995</code> | 精確重現既有 MATLAB capture 與 RadioLib LR11x0 default |
+| Payload CR | 5/6 | 僅 1/3 或 2/3 | 重現 capture；提高 conducted 測試資料率並先驗證 decoder |
+| Header replicas | 3 | CR 1/3 用 3；CR 2/3 用 2 | RadioLib generic default；不是依 LoRaWAN CR 規則選擇 |
+| Hopping BW | 1574.2 kHz，code 9 | 137、336 或 1523 kHz | 重現 capture 的 BW code 9 |
+| Grid | 25.390625 kHz FCC-like | FCC-like 25.4 kHz；其他區域 3.9 kHz | 與 capture 及 hop generator 一致 |
+| Hop sequence | 固定 <code>0x13A</code> | 每次 transmission 隨機選擇並在 Header 宣告 | 固定 sequence 讓頻率驗證可重複、易除錯 |
+| 32-byte 上層內容 | 自訂 LF/version/session/sequence/PRBS/CRC32C | LoRaWAN PHYPayload / MAC frame | 建立可觀測的 packet truth 與 corruption check |
+| LoRaWAN MAC | 無 | MHDR、FHDR、DevAddr、FCnt、FPort、MIC 等 | 現階段不讓 join、keys、network server 混入 PHY bring-up |
+| 安全性 | 無加密、無認證；CRC 只偵錯 | LoRaWAN network/application security | bench validation 不把 CRC 誤當 authentication |
+| Channel / duty rules | 固定 923.2 MHz、固定 500 ms gap | 依地區 Regional Parameters 與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
+
+因此更精確的描述是：
+
+- **相同之處**：使用 LR1121 硬體提供的 LR-FHSS frame builder、GMSK、frequency hopping、redundant Headers、convolutional FEC、interleaving、whitening 與 PHY CRC。
+- **不同之處**：目前選用 generic / test profile，而不是 LoRaWAN 規定的 interoperable parameter set；32 bytes 也不是 LoRaWAN MAC frame。
+- **目前可以驗證的事**：SDR 是否能從 raw IQ 還原此 LR1121 waveform、找出每一 hop、解出 32 bytes，並量測 packet-level correctness。
+- **目前不能宣稱的事**：不能直接送進標準 LoRaWAN gateway/network server，不能宣稱 LoRaWAN certification、regional compliance、加密或網路互通。
+
+選擇這個 profile 的主要原因不是要另創 PHY，而是既有 MATLAB ground truth 就是 <code>0x12AD101B / CR 5/6 / BW code 9 / hop 0x13A</code>。先讓 C++ 與 MATLAB 在同一 waveform 上 bit-exact 對齊，再替換成 LoRaWAN profile，可以把「decoder 錯誤」與「profile 改變」分成兩個可控制變因。
+
+要遷移成官方 LoRaWAN LR-FHSS，至少需要：
+
+1. transmitter 改用 <code>0x2C0F7995</code>。
+2. 使用 CR 1/3 或 2/3，並配對 3 或 2 個 Header replicas。
+3. 改成 RP002 允許的 hopping bandwidth / data rate / regional channel plan。
+4. 每次 transmission 隨機選 hop sequence。
+5. C++ decoder 參數化 sync、CR、BW 與 Header count，不再只以目前 capture profile 為預設。
+6. 在 32-byte 測試資料外加入或替換為合法 LoRaWAN PHYPayload/MAC/ MIC 與 security context。
+7. 使用相容 LR-FHSS gateway 或在 SDR 端實作對應 gateway/network-server ingress。
+
+## 4. 接收端實作：從 RF 到 32 bytes
+
+### 4.1 B210 與 UHD continuous stream
+
+<code>src/uhd_source.cpp</code> 使用 UHD 設定：
+
+- B210 serial <code>8000304</code>。
+- Center frequency <code>923.2e6</code>。
+- Sample rate <code>2.5e6 complex samples/s</code>。
+- Conducted qualification gain <code>0 dB</code>。
+- RF A/RX2 或 RF B/RX2 對應 UHD channel 0 或 1。
+- Host format <code>fc32</code>，wire format <code>sc16</code>。
+- Continuous streaming；每次 <code>recv</code> 都檢查 metadata。
+- <code>num_recv_frames=256</code> 增加 WSL2 USB receive buffering。
+
+B210 在 FPGA / driver 中完成 RF downconversion、ADC、數位下變頻與 sc16 streaming；UHD 再把 sc16 轉成 C++ <code>std::complex&lt;float&gt;</code>。本專案不從 USB packet 邊界推測 LR-FHSS packet boundary，因為 USB/UHD buffer 邊界與 RF packet 沒有語意關係。
+
+receiver 分成 producer 與 decoder worker：
+
+- producer 必須持續呼叫 UHD <code>recv</code>，避免 decoder 計算期間停止接收。
+- producer 將完整 RF burst 放入 bounded decode queue。
+- worker 從 queue 取出 burst 執行 PHY decode。
+- queue 預設深度 3；滿時記錄 dropped decode job，而不是阻塞 UHD receive。
+- UHD overflow、timeout、received samples 與 queue drop 都列入 summary，不能只看 CRC PASS。
+
+### 4.2 動態 IQ packetizer：如何避免切斷封包
+
+原本的 realtime path 每 1.5 秒切一個固定 3 秒 IQ window。即使相鄰 window 重疊，window 邊界仍可能落在 packet 中間；長測曾出現 5 個非尾端 sequence gaps，全部對應 <code>packet burst is truncated</code>，同時 UHD overflow、TX error 與 application corruption 都是 0。
+
+目前預設改用 <code>SpectralBurstAssembler</code>：
+
+| detector 參數 | 值 | 在 2.5 MS/s 下的時間尺度 |
+|---|---:|---:|
+| FFT size | 32768 | 13.1072 ms |
+| FFT step | 8192 | 3.2768 ms |
+| window | Hann | — |
+| activity score | FFT peak power / median-bin power | — |
+| threshold | 35 dB | — |
+| pre-guard | 60 ms | 150,000 samples |
+| end silence | 200 ms | 500,000 samples |
+| post-guard | 60 ms | 150,000 samples |
+| minimum burst | 500 ms | 1,250,000 samples |
+
+每個 FFT frame 的處理如下：
+
+1. 對 IQ 乘 Hann window。
+2. FFT 後計算每個 bin 的 power。
+3. 以最高 bin power 除以所有 bin power 的 median，得到窄頻 carrier 相對 noise floor 的 score。
+4. score 超過 35 dB 即視為 active LR-FHSS-like carrier。
+5. 第一個 active frame 出現時，burst start 回溯 60 ms。
+6. 每次 active frame 都更新 <code>last_active_end</code>。
+7. 若從最後 active frame 起已連續 200 ms 沒有 activity，封包結束。
+8. 輸出到 <code>last_active_end + 60 ms</code>，建立一個 decode job。
+
+因為 LR-FHSS packet 內的 hop transition 幾乎連續，而目前兩包之間刻意保留 500 ms silence，200 ms closing threshold 可以把一整包的多個 frequencies 組在一起，又不會與下一包黏合。60 ms guards 則吸收 FFT frame、threshold crossing 與 filter edge 的不確定性。
+
+這個 packetizer 是 activity-based，不知道 Header 或 sequence。它解決目前單一發射端、具有明確 inter-packet silence 的邊界問題，但尚不能把同時間重疊的多個使用者分離；多對一階段需要加入 time-frequency track association、Header candidate clustering 或 SIC，而不能只沿用現在的單一 burst buffer。
+
+舊 fixed-window slicer 保留供 regression：
+
+~~~bash
+./build/lrfhss_rx --uhd --stream --expect-autotx --fixed-windows \
+  --window 3.5 --step 1.5 [其他 UHD 參數]
+~~~
+
+### 4.3 Burst 內的 hop detection
+
+<code>src/decoder.cpp</code> 對 packetizer 輸出的單一 burst 再做較完整的 hop detection：
+
+1. 使用相同的 32768-point Hann FFT 與 8192-sample step。
+2. 每 frame 找出最大 power bin，估計 carrier frequency offset。
+3. 使用相鄰三個 frame 的 median 平滑 frequency。
+4. score 大於 35 dB 的 frames 才保留。
+5. 若 active frames 不連續，或相鄰 carrier 改變超過 10 kHz，就開啟新的 hop segment。
+6. segment duration 大於 160 ms 分類成 Header；較短者分類成 payload fragment。
+7. 相鄰 hops 之間的 midpoint 用來估計 demodulation time boundary。
+8. 若 burst 中仍包含超過 200 ms 的 RF silence，再分成獨立 packet candidates。
+
+目前 profile 的 Header 約 233.47 ms，payload fragment 約 102.4 ms，因此 160 ms threshold 能區分兩者。
+
+### 4.4 GMSK soft demodulation 與 timing recovery
+
+對每個要解調的 hop：
+
+1. 以 hop detector 估計的 frequency offset 將 IQ complex-mix 到 0 Hz。
+2. 由 2.5 MS/s anti-alias decimate 到 7812.5 samples/s。
+3. 7812.5 / 488.28125 = 16 samples/bit。
+4. 使用相隔四個 samples 的 complex phase difference 建立 frequency/bit soft metric：
+   <code>arg(x[n+4] * conj(x[n-4])) / 8</code>。
+5. 估計 metric 的 DC offset，以吸收 residual carrier frequency offset。
+6. Header 搜尋全部 16 個 sampling phases與兩種 GMSK polarity。
+7. Payload 依預測 fragment start，再做 ±8 個 demod samples 的 fine timing search，約 ±1.024 ms。
+8. soft values 不先硬判 0/1，而是直接送入 Viterbi metric。
+
+這裡的 residual CFO 估計是每 hop 的局部修正；它不是完整 LEO Doppler tracker。現在的 hop-sequence check 會移除整包共同 frequency offset，但尚未建立隨時間變化的 Doppler rate model。
+
+### 4.5 Sync、Header 解碼與 CRC-8
+
+Header decoder 在 demodulated soft stream 中搜尋 <code>0x12AD101B</code>：
+
+- 允許最多 4 / 32 sync bit errors。
+- normalized correlation 至少 0.35。
+- 由 sync physical position 回推 114-bit Header 起點。
+- 擷取 sync 前後各 40 個 convolutional-coded bits。
+- 使用固定 Header deinterleaver 還原 80 coded bits。
+- 對 16-state、rate-1/2 tail-biting trellis 嘗試全部起始/結束 state。
+- 優先選擇 CRC-8 PASS 的候選，再比較 Viterbi cost、sync mismatch 與 correlation。
+
+Header CRC-8 的實作參數為：
+
+- initial value <code>0xFF</code>。
+- MSB-first polynomial <code>0x2F</code>。
+- 對 32-bit PHDR 計算。
+
+CRC PASS 後才解析 payload length、CR、grid、hopping、BW、hop sequence 與 Header count，並計算應有的 payload fragments / total hops。若偵測到的 hops 少於 Header 宣告值，直接判定 <code>packet burst is truncated</code>，不以部分 payload 冒充成功。
+
+### 4.6 Payload fragments 到 FEC bitstream
+
+Header 解出後，decoder 用最後一個 Header replica 的 sync 再精修時間，並預測第一個 payload fragment 緊接在最後 Header 之後。
+
+每個 payload hop：
+
+1. 依該 hop 的 frequency downconvert 與 decimate。
+2. 在預測時間附近搜尋最佳 timing。
+3. 取出 50 個 soft bits。
+4. 檢查前兩個 guard/preamble soft bits及 cluster quality。
+5. 丟棄 2 個 guard bits。
+6. 從該 fragment 取最多 48 個 coded payload soft bits。
+7. 最後 fragment 只取 Header 所推導的剩餘 bit 數。
+8. 依空中順序串接所有 fragments。
+
+接著反轉 transmitter processing：
+
+~~~text
+physical fragment order
+-> payload deinterleave
+-> depuncture to rate-1/3 mother code
+-> 64-state soft Viterbi
+-> require trellis final state 0
+-> verify six zero tail bits
+-> recover whitened payload + 2-byte LR-FHSS CRC
+~~~
+
+Payload convolutional mother code是 rate 1/3、constraint length 7，generator masks 為 <code>0x6D</code>、<code>0x4F</code>、<code>0x57</code>。CR 5/6 透過固定 puncture mask 從 834 mother-code bits 保留 334 bits；被 puncture 的位置在 Viterbi 中標為 unknown，不當作數值 0。
+
+### 4.7 LR-FHSS payload CRC、dewhitening 與 32 bytes
+
+Viterbi 輸出的前 34 bytes 由 32-byte whitened payload 與 2-byte PHY CRC 組成。
+
+CRC-16 實作：
+
+- initial value <code>0xFFFF</code>。
+- MSB-first polynomial <code>0x755B</code>。
+- 對 32-byte whitened payload 計算。
+- 收到的 CRC 以 high byte、low byte 組成 16-bit value。
+
+CRC PASS 後，才對 32 payload bytes 做 LR-FHSS dewhitening。現有 MATLAB/C++ reference 的逆運算為：
+
+1. 每個 whitened byte 先交換 high/low nibble。
+2. XOR 8-bit LFSR，初值 <code>0xFF</code>。
+3. LFSR feedback 由 bits 7、5、4、3 XOR 產生。
+
+到這一步輸出的才是 MCU 原先交給 <code>radio.transmit</code> 的 32 application bytes。
+
+### 4.8 Hop sequence regeneration
+
+只靠 CRC PASS 還不足以證明 hops 被正確歸到同一 packet。decoder 會從 Header 的 BW、grid、Header count 與 9-bit sequence ID 重建 theoretical hopping frequencies：
+
+1. 依 BW code 與 grid 決定 <code>Ngrid</code>。
+2. 依 sequence ID 選擇 LFSR polynomial 與 seed。
+3. 套用 Header count 對應的 initial skip。
+4. 產生每個 Header/payload hop 的理論 frequency。
+5. 將觀測 frequency 減去理論 frequency。
+6. 以所有差值的 median 當成 transmitter/receiver common CFO。
+7. 移除 common CFO 後，檢查每 hop residual。
+8. 最大 absolute residual 必須小於等於 1 kHz。
+
+目前 <code>BW code 9 / FCC grid / sequence 0x13A / 3 Headers</code> 對應 <code>Ngrid=62</code>、polynomial <code>0x36</code>、seed <code>0x3A</code> 與 initial skip 1。
+
+### 4.9 Application verifier 與統計
+
+stream mode 在 PHY 成功後解析自訂 payload，使用 <code>(board ID, session ID, sequence)</code> 作唯一鍵：
+
+- 第一次看到 sequence：unique packet。
+- 同一 key 再次出現：duplicate。
+- observed minimum 到 maximum 之間沒有出現的 sequence：missing inside range。
+- magic/version/PRBS/CRC32C 任一錯誤：application failure。
+- decoder exception：decode failure，可選擇保存該 burst 的 cf32。
+- Header/Payload/hop validation 沒通過：PHY rejected。
+- decode queue 滿：dropped decode job。
+- UHD metadata overflow/timeout：transport failure signal。
+
+packet-counted qualification 另外在 trial 前後讀 Board B 的 <code>tx_ok</code>，以：
+
+~~~text
+transmitted = after.tx_ok - before.tx_ok
+lost = transmitted - received_unique
+PER = lost / transmitted
+~~~
+
+這比用測試秒數除以推估週期更嚴謹，也不會把板子尚未完成或 STOP 邊界的封包算錯。
+
+## 5. Realtime 的精確含義
+
+本專案的 realtime 是「不中斷接收的 streaming、packet-level near realtime」，不是逐 sample 立即輸出 bytes：
+
+- UHD 從開始到結束保持 continuous streaming。
+- decoder 工作時，另一條執行路徑仍持續收 IQ。
+- 必須等完整約 1.41 秒 packet 結束。
+- packetizer 還需確認約 200 ms silence。
+- 之後才執行 FFT、demod、FEC 與驗證。
+- 因此最小結構性 latency 約為 packet airtime + end-silence + decode time。
+
+這對 LEO uplink 的意義是：發射排程可以接近連續，但接收端完整 packet confirmation 天生落後一個 packet。若未來要做 closed-loop rate adaptation 或 ARQ，必須把 propagation delay、packet airtime、decode latency 與短 pass window 一起納入，而不能假設 instant ACK。
+
+## 6. 建置與執行
+
+### 6.1 WSL2 dependency 與 C++ build
+
+~~~bash
 sudo apt update
 sudo apt install -y build-essential cmake pkg-config libfftw3-dev libuhd-dev uhd-host
+
 cd ~/lrfhss-uhd-receiver
 bash scripts/build_wsl.sh
-```
+ctest --test-dir build --output-on-failure
+~~~
 
-## 2. 先跑 MATLAB 對照樣本
+### 6.2 先用 MATLAB ground-truth IQ 回歸
 
-```bash
+~~~bash
 ./build/lrfhss_rx \
   --file /mnt/d/lrfhss_engineering/raw/g20.fh200.ch0 \
   --rate 2.5e6 --freq 923.2e6
-```
+~~~
 
-正確結果應包含 Header CRC-8 `PASS (0xAF)`、Payload CRC-16 `PASS (0x5094)`，以及 32 bytes：
+預期：
 
-```text
+- 10 hops。
+- Header CRC-8 <code>0xAF</code> PASS。
+- Payload CRC-16 <code>0x5094</code> PASS。
+- Hop sequence PASS。
+- 32 bytes：
+
+~~~text
 B7 F8 00 C8 01 02 59 08 C9 23 9E 1A 32 C4 0F 2F
 13 0B 2C 96 2F 2D 91 BE F1 80 87 D0 7C 32 3F 5B
-```
+~~~
 
-## 3. 把 B210 接進 WSL2
+<code>matlab_reference/</code> 保留原始演算法與相同 test vector，方便逐階段比較。
 
-WSL2 不會自動取得 USB 裝置。請在系統管理員 PowerShell 使用 Windows `usbipd`，先找出 B210 的 BUSID，再 attach 到目前 WSL：
+### 6.3 將 B210 attach 到 WSL2
 
-```powershell
+在系統管理員 PowerShell：
+
+~~~powershell
 usbipd list
 usbipd bind --busid <BUSID>
 usbipd attach --wsl --busid <BUSID>
-```
+~~~
 
-回到 WSL 確認：
+在 WSL：
 
-```bash
+~~~bash
 uhd_find_devices
 uhd_usrp_probe
-```
+~~~
 
-若 `lsusb` 看得到 B210、但 UHD 顯示 `No UHD Devices Found`，可在 PowerShell 重新附掛已確認的 BUSID：
+若缺少 FPGA image：
 
-```powershell
-usbipd detach --busid <BUSID>
-usbipd attach --wsl --busid <BUSID>
-```
-
-如果 UHD 找到硬體但缺 FPGA image，可執行 `sudo uhd_images_downloader`。
-
-本專案也支援不需 sudo 的 project-local images。若 `uhd_images/` 尚不存在：
-
-```bash
+~~~bash
 mkdir -p uhd_images
 uhd_images_downloader \
   --types 'b2xx_(b210_fpga|common_fw)_default' \
   --install-location "$PWD/uhd_images" --yes
-```
+~~~
 
-`lrfhss_rx` 預設會使用目前目錄下的 `uhd_images/`；也可用 `--images <path>` 指定。
+### 6.4 單次 capture / decode
 
-## 4. LR1121 -> B210 閉環
+~~~bash
+./build/lrfhss_rx --uhd \
+  --device 'type=b200,serial=8000304' \
+  --images "$PWD/uhd_images" \
+  --channel 0 --antenna RX2 \
+  --freq 923.2e6 --rate 2.5e6 --gain 0 \
+  --duration 2 --repeat 1 --save last_capture.cf32
+~~~
 
-先以同軸線測試，LR1121 與 B210 中間必須加足夠衰減，避免發射端直接損壞接收端；也需確認所在地頻段與發射規範。兩端共用的起始設定為：
+### 6.5 Continuous realtime decode
 
-- B210 center frequency: `923.2 MHz`
-- sample rate: `2.5 MS/s`
-- antenna: `RX2`
-- 初始 gain: `20–30 dB`（依衰減與訊號強度調整）
-- LR1121: GMSK LR-FHSS、FCC grid、BW code 9；payload/CR 可變
-
-單次擷取並保留 IQ：
-
-```bash
-./build/lrfhss_rx --uhd --device 'type=b200' --antenna RX2 \
-  --channel 0 --freq 923.2e6 --rate 2.5e6 --gain 25 --duration 2 \
-  --save last_capture.cf32
-```
-
-持續以兩秒視窗接收與解碼（Ctrl-C 停止）：
-
-```bash
-./build/lrfhss_rx --uhd --freq 923.2e6 --rate 2.5e6 \
-  --channel 0 --gain 25 --duration 2 --repeat 0
-```
-
-不中斷 UHD 串流、動態 RF burst 組包與 autonomous payload 即時驗證：
-
-```bash
+~~~bash
 ./build/lrfhss_rx --uhd --stream --expect-autotx \
   --device 'type=b200,serial=8000304,num_recv_frames=256' \
-  --channel 0 --antenna RX2 --freq 923.2e6 --rate 2.5e6 --gain 0 \
+  --images "$PWD/uhd_images" \
+  --channel 0 --antenna RX2 \
+  --freq 923.2e6 --rate 2.5e6 --gain 0 \
   --run-seconds 60 \
-  --jsonl outputs/autotx/events.jsonl
-```
+  --jsonl outputs/autotx/events.jsonl \
+  --failure-dir outputs/autotx/failed_iq
+~~~
 
-UHD 在 decoder worker 執行時仍持續接收。頻譜 detector 找到 burst 後保留 60 ms 前置 guard；連續 200 ms 靜默後封包結束，再保留 60 ms 後置 guard 並只建立一個 decode job。這避免固定視窗切斷封包，也消除重複解碼。`num_recv_frames=256` 是目前 WSL2/B210 長時間試驗避免 USB receive overflow 的必要 bench 設定。
+<code>--run-seconds 0</code> 或省略可持續到 Ctrl-C / SIGTERM。
 
-舊的固定視窗 packetizer 保留供失敗重現與回歸：
+### 6.6 Autonomous firmware
 
-```bash
-./build/lrfhss_rx --uhd --stream --expect-autotx --fixed-windows \
-  --window 3.5 --step 1.5 [其他 UHD 參數]
-```
-
-B210 input 對應為 `--channel 0 --antenna RX2` 使用 RF A/RX2，`--channel 1 --antenna RX2` 使用 RF B/RX2。
-
-### 目前雙板接線
-
-- 板 B `/dev/ttyACM0` → fixed path0 / 30 dB → RF A/RX2 → `--channel 0`
-- 板 A `/dev/ttyACM1` → fixed path1 / 20+10 dB → RF B/RX2 → `--channel 1`
-
-單板、單包、同步 capture/TX/decode 的完整閉環命令：
-
-```bash
-# Board B -> RF A
-/home/liuuu/LEO-LinkScope-dualrx/.venv/bin/python \
-  scripts/closed_loop_once.py --port /dev/ttyACM0 --board B --channel 0 \
-  --tx-power -9 --rx-gain 0
-
-# Board A -> RF B
-/home/liuuu/LEO-LinkScope-dualrx/.venv/bin/python \
-  scripts/closed_loop_once.py --port /dev/ttyACM1 --board A --channel 1 \
-  --tx-power -9 --rx-gain 0
-```
-
-腳本會先核對 board ID 與 `lrfhss_tx` capability，再 commit LR-FHSS configuration；只有在 UHD 回報開始取樣後才送一次 `TX`。預設 TX power 是 -9 dBm，經 30 dB 衰減後約 -39 dBm 到達 B210。
-
-舊的 `--repeat` 模式仍是「擷取、解碼、再擷取」並保留作回歸測試；需要 realtime 時使用預設的 `--stream` 動態 packetizer。
-
-## 5. 上電自主 LR1121 發射
-
-`firmware/lr1121_autotx/` 是針對目前 LR1121DVK1TCKS + NUCLEO-L476RG pin map 的 autonomous firmware。它不等待 Serial，開機三秒後自動以 923.2 MHz、-9 dBm、BW 1574.2 kHz、CR 5/6 持續發送 32-byte 封包；包與包之間保留 500 ms 靜默供第一階段可靠性驗證。
-
-每包包含 board ID、由 MCU UID 與 Flash boot counter 組成的 session ID、sequence、TX tick、12-byte deterministic PRBS 與 CRC32C。接收端會同時驗證 LR-FHSS CRC-16、CRC32C 及 PRBS，因此可以分辨遺失、重複、亂序與 silent corruption。
-
-```bash
-# 建立 A/B 兩份映像
+~~~bash
+# 建立 A/B images
 bash scripts/build_autotx_firmware.sh
 
-# 查詢、停止或重新開始已燒錄的板 B
+# 依 firmware/BUILD.md 驗證 ST-Link identity 後燒錄
+bash scripts/flash_autotx_firmware.sh B
+
+# 查詢目前 Board B
 python3 scripts/autotx_serial.py /dev/ttyACM0 --command STATUS
-```
+~~~
 
-Serial 僅是診斷控制介面；拔除資料連線、重新供電後仍會自動開始。完整燒錄與安全注意事項見 `firmware/BUILD.md`。
+Board B 只接電源、不連 serial data 也會在上電 3 秒後自行發送；serial 是 diagnostics，不是必要資料來源。
 
-有板端 TX counter 真值的 bounded conducted trial：
+### 6.7 Bounded qualification
 
-```bash
-python3 scripts/run_autotx_trial.py --port /dev/ttyACM0 --board B \
-  --channel 0 --seconds 60 --gain 0
-```
+~~~bash
+python3 scripts/run_autotx_trial.py \
+  --port /dev/ttyACM0 --board B --channel 0 \
+  --packets 10000 --gain 0
+~~~
 
-定量長測改用板端 TX counter，不依賴推估時間：
+需要脫離目前 terminal：
 
-```bash
-python3 scripts/run_autotx_trial.py --port /dev/ttyACM0 --board B \
-  --channel 0 --packets 10000 --gain 0
-```
-
-需要脫離目前終端長時間執行時：
-
-```bash
+~~~bash
 bash scripts/start_qualification.sh 10000
 bash scripts/qualification_status.sh
-```
+~~~
 
-腳本會先 STOP、記錄 TX counter，等 UHD ready 後 START，在指定窗口結束後 STOP，最後輸出 JSONL、log 與 manifest。純上電 autonomous 行為與精確 PER 計量因此能分開驗證。
+trial controller 的時序是：
 
-## 專案內容
+1. STOP board。
+2. 讀取 before TX counter。
+3. 啟動 UHD receiver。
+4. 等待 receiver 回報 locked settings。
+5. 保留 lead time 後 START。
+6. 以板端 <code>tx_ok</code> 輪詢到指定 packet count。
+7. 在 inter-packet gap 送 STOP。
+8. 讀取 after counter。
+9. 保留 tail time，讓最後 packet decode 完成。
+10. SIGINT receiver，使其 flush queue 與寫出 summary/manifest。
+11. 比對 transmitted 與 received unique。
 
-GitHub/HOME 工作目錄中的 `matlab_reference/` 保留原始 MATLAB decoder，C++ 實作位於 `src/` 與 `include/`。大型 IQ capture、`build/` 與 UHD firmware images 不納入 Git；測試樣本可繼續從 `/mnt/d/lrfhss_engineering/raw/` 讀取。
+## 7. 已完成的驗證
 
-## 判讀問題所在
+詳細紀錄在 <code>VALIDATION.md</code> 與 <code>validation/</code>。
 
-- `no LR-FHSS-like signal`：先檢查頻率、接線/天線、gain、LR1121 是否真的發射，再降低 detector threshold。
-- 找到 hops、找不到 sync：通常是 sample rate、中心頻率、IQ 格式或訊號過載。
-- Header CRC PASS、Payload CRC FAIL：優先檢查 payload hop timing、漏樣/overflow 與 LR1121 的 CR/grid/BW 設定。
-- CRC 都 PASS、hop sequence FAIL：多半是偵測到多個封包、capture 邊界切到封包，或 transmitter/receiver 的 hopping sequence 定義不同。
+目前重要結果：
+
+- MATLAB reference IQ 可在 C++ 解出相同 Header、CRC、hop sequence 與 32 bytes。
+- Board A、Board B 均完成過單次 conducted LR1121 -> B210 -> C++ decode。
+- Board B autonomous 60 秒與 105-packet soak 驗證過 sequence / CRC32C / PRBS。
+- fixed-window 長測暴露 packet boundary truncation，確認不是 UHD overflow 或板端 TX error。
+- dynamic spectral packetizer 150-packet phase-coverage regression：150 TX、150 decode attempts、150 unique、0 loss、0 duplicate、0 decode failure、0 application corruption、0 UHD overflow、0 queue drop。
+- 10,000-packet qualification 可由 detached runner 執行；最終結果應以該次 manifest 為準，不以 README 的中途狀態取代。
+
+Unit tests 覆蓋：
+
+- CRC-16 / dewhitening known vector。
+- application CRC32C standard check vector。
+- autonomous payload round-trip 與 corruption rejection。
+- non-aligned chunk boundaries 的 spectral burst assembly。
+- Header CRC-8 vector。
+- CR 5/6 puncture sizing。
+- payload interleaver permutation。
+
+## 8. Repository 導覽
+
+| 路徑 | 內容 |
+|---|---|
+| <code>firmware/lr1121_autotx/</code> | Board A/B autonomous transmitter source |
+| <code>firmware/BUILD.md</code> | build、flash identity 與 RF 安全流程 |
+| <code>src/uhd_source.cpp</code> | B210/UHD capture 與 continuous stream |
+| <code>src/burst_assembler.cpp</code> | 動態 spectral activity packetizer |
+| <code>src/decoder.cpp</code> | 完整 LR-FHSS C++ PHY decoder |
+| <code>src/autotx_payload.cpp</code> | 32-byte application protocol 與 CRC32C |
+| <code>src/main.cpp</code> | CLI、producer/worker queue、JSONL 與 statistics |
+| <code>matlab_reference/</code> | MATLAB ground-truth decoder |
+| <code>scripts/closed_loop_once.py</code> | 舊 bench-control firmware 的單包同步閉環 |
+| <code>scripts/run_autotx_trial.py</code> | bounded autonomous qualification |
+| <code>scripts/start_qualification.sh</code> | detached 10k runner |
+| <code>tests/test_vectors.cpp</code> | C++ unit vectors |
+| <code>VALIDATION.md</code> | 實測紀錄與已知問題 |
+| <code>validation/</code> | 精簡、可納入 Git 的 validation manifests |
+
+大型 cf32、build outputs、UHD images 與長測 live outputs 不應當成 source commit；repository 只保留必要的 source、small vectors 與 curated manifests。
+
+## 9. 已知限制與下一階段
+
+### 9.1 目前已知限制
+
+- decoder 預設 profile 綁定 <code>0x12AD101B / 488.28125 bit/s</code>；尚未做完整 runtime profile abstraction。
+- activity packetizer 假設 packet 間存在大於 200 ms 的 silence。
+- 同一 burst 目前只會形成單一 packet candidate track，不支援兩個同時重疊的 LR1121。
+- queue depth 是保護 UHD continuity 的 bounded resource；CPU 跟不上時會明確 drop job。
+- common CFO 與 per-hop residual CFO 已估計，但沒有 continuous Doppler trajectory / acceleration model。
+- 沒有 LoRaWAN MAC、join、keys、MIC、network server 或 gateway forwarder。
+- 沒有 RF channel emulator；conducted path 目前是固定 attenuation。
+- 沒有宣告 OTA 法規、LoRaWAN compliance 或 satellite-link certification。
+
+### 9.2 建議實驗順序
+
+1. 完成 single-user 10,000-packet conducted qualification。
+2. 掃描 RX gain、attenuation、frequency offset 與 SNR，建立 PER waterfall。
+3. 逐步縮短 500 ms gap，找出 packetizer 與 decoder throughput 極限。
+4. 加入可控 CFO、Doppler rate、amplitude fade、短 pass window 與 burst traffic model。
+5. 換天線做低功率、近距離 OTA，先重複同一份 acceptance criteria。
+6. Board A/B time-division 多對一，先避免碰撞。
+7. 加入部分與完全重疊 collision matrix。
+8. 實作 multi-track packetizer / Header clustering / possible SIC。
+9. 另開 LoRaWAN-compliant profile，不與目前 ground-truth profile 混在同一驗證步驟。
+10. 最後才做 LEO window 中的 goodput maximization、排程與可能的 retransmission policy。
+
+## 10. 問題判讀
+
+| 現象 | 優先檢查 |
+|---|---|
+| <code>no LR-FHSS-like signal</code> | LR1121 enabled、center frequency、channel/RX2、接線/天線、attenuation、gain、detector threshold |
+| UHD overflow | WSL2 USB attach、<code>num_recv_frames=256</code>、CPU/USB contention、其他 USRP process |
+| 找到 hops 但找不到 sync | sync profile、sample rate、IQ polarity/format、overload、CFO |
+| Header CRC PASS / payload CRC FAIL | fragment timing、missing samples、CR/puncture mismatch、burst truncation |
+| <code>packet burst is truncated</code> | packetizer boundary、run termination tail、RF dropout；先看 UHD overflow 與 TX counter |
+| CRC PASS / hop sequence FAIL | 多包或多使用者 hops 混合、BW/grid/seed 不一致、frequency track 錯配 |
+| PHY PASS / application FAIL | 不是 autonomous payload、版本不符、silent corruption、firmware/host field definition 不一致 |
+| sequence gap | 先比較板端 TX counter，再查 decode failure、PHY reject、queue drop、UHD overflow |
+| duplicate | fixed-window overlap、同一 burst 重複入列，或 transmitter 真正重送同一 sequence |
+| Board STOP 不立即生效 | command 只能在 blocking transmission 完成後處理，屬預期行為 |
+
+## 11. 主要規格與實作參考
+
+- [LoRa Alliance RP002-1.0.5 Regional Parameters](https://resources.lora-alliance.org/technical-specifications/rp002-1-0-5-lorawan-regional-parameters)：LR-FHSS uplink physical structure、LoRaWAN sync/CR/Header repetition、regional grid 與 bandwidth。
+- [Semtech LR1121 product and documents](https://www.semtech.com/products/wireless-rf/lora-connect/lr1121)：LR1121 datasheet 與 LR-FHSS application notes。
+- [RadioLib 7.6.0](https://github.com/jgromes/RadioLib/tree/7.6.0)：本專案 transmitter 使用的 library version。
+- [RadioLib LR11x0 implementation](https://github.com/jgromes/RadioLib/blob/7.6.0/src/modules/LR11x0/LR11x0.cpp)：<code>beginLRFHSS</code>、default sync/config 與 <code>LR_FHSS_BUILD_FRAME</code> 呼叫路徑。
+- [Ettus UHD manual](https://files.ettus.com/manual/)：B210 device args、stream formats、metadata 與 overflow semantics。
+
+所有「目前值」應以 repository source、validation manifest 與實際 board <code>STATUS</code> 為準；外部規格連結用來界定標準與互通要求，不取代本專案的可重現 test vectors。
