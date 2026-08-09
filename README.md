@@ -140,8 +140,7 @@ B210 input 對應為 `--channel 0 --antenna RX2` 使用 RF A/RX2，`--channel 1 
 bash scripts/build_autotx_firmware.sh
 
 # 查詢、停止或重新開始已燒錄的板 B
-/home/liuuu/LEO-LinkScope-dualrx/.venv/bin/python \
-  scripts/autotx_serial.py /dev/ttyACM0 --command STATUS
+python3 scripts/autotx_serial.py /dev/ttyACM0 --command STATUS
 ```
 
 Serial 僅是診斷控制介面；拔除資料連線、重新供電後仍會自動開始。完整燒錄與安全注意事項見 `firmware/BUILD.md`。
@@ -149,9 +148,15 @@ Serial 僅是診斷控制介面；拔除資料連線、重新供電後仍會自�
 有板端 TX counter 真值的 bounded conducted trial：
 
 ```bash
-/home/liuuu/LEO-LinkScope-dualrx/.venv/bin/python \
-  scripts/run_autotx_trial.py --port /dev/ttyACM0 --board B \
+python3 scripts/run_autotx_trial.py --port /dev/ttyACM0 --board B \
   --channel 0 --seconds 60 --gain 0
+```
+
+定量長測改用板端 TX counter，不依賴推估時間：
+
+```bash
+python3 scripts/run_autotx_trial.py --port /dev/ttyACM0 --board B \
+  --channel 0 --packets 10000 --gain 0
 ```
 
 腳本會先 STOP、記錄 TX counter，等 UHD ready 後 START，在指定窗口結束後 STOP，最後輸出 JSONL、log 與 manifest。純上電 autonomous 行為與精確 PER 計量因此能分開驗證。

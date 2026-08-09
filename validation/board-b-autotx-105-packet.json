@@ -1,0 +1,22 @@
+{
+  "schema": "lrfhss-autotx-trial-v1",
+  "timestamp_utc": "2026-08-09T12:22:12Z",
+  "board": "B",
+  "board_path": "path0 / 30 dB / RF A RX2",
+  "session_id_hex": "DBFF0919",
+  "first_sequence": 243,
+  "last_sequence": 347,
+  "requested_packets": 100,
+  "transmitted_packets": 105,
+  "received_unique_packets": 105,
+  "lost_packets": 0,
+  "packet_error_rate": 0.0,
+  "application_failures": 0,
+  "tx_errors": 0,
+  "uhd_overflows": 0,
+  "uhd_timeouts": 0,
+  "dropped_decode_windows": 0,
+  "actual_tx_window_sec": 202.3200170993805,
+  "controller_note": "fixed 10 s polling overshot by five; adaptive near-target polling validated afterward",
+  "qualification_status": "prequalification_soak_pass"
+}

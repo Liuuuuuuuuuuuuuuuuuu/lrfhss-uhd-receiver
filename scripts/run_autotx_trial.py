@@ -20,6 +20,10 @@ STATUS_RE = re.compile(
 )
 
 
+def handle_termination(_signum: int, _frame: object) -> None:
+    raise KeyboardInterrupt
+
+
 def exchange(connection: serial.Serial, command: str, timeout: float = 8.0) -> str:
     connection.reset_input_buffer()
     connection.write((command + "\n").encode("ascii"))
@@ -58,12 +62,21 @@ def main() -> int:
     parser.add_argument("--port", default="/dev/ttyACM0")
     parser.add_argument("--board", default="B")
     parser.add_argument("--channel", type=int, default=0)
-    parser.add_argument("--seconds", type=float, default=60.0)
+    duration = parser.add_mutually_exclusive_group()
+    duration.add_argument("--seconds", type=float)
+    duration.add_argument("--packets", type=int)
     parser.add_argument("--gain", type=float, default=0.0)
     parser.add_argument("--lead", type=float, default=2.0)
     parser.add_argument("--tail", type=float, default=4.0)
     parser.add_argument("--output-dir", default="outputs/autotx")
     args = parser.parse_args()
+    signal.signal(signal.SIGTERM, handle_termination)
+    if args.seconds is None and args.packets is None:
+        args.seconds = 60.0
+    if args.seconds is not None and args.seconds <= 0:
+        parser.error("--seconds must be positive")
+    if args.packets is not None and args.packets <= 0:
+        parser.error("--packets must be positive")
 
     project = Path(__file__).resolve().parents[1]
     output_dir = project / args.output_dir
@@ -122,7 +135,25 @@ def main() -> int:
             if answer != "OK START":
                 raise RuntimeError(answer)
             started_utc = time.time()
-            time.sleep(args.seconds)
+            if args.packets is not None:
+                target_tx_ok = int(before["tx_ok"]) + args.packets
+                completed = 0
+                while True:
+                    remaining = args.packets - completed
+                    # Poll coarsely during a long run, then inside the 500 ms
+                    # inter-packet gap near the target so STOP is exact.
+                    delay = min(10.0, max(0.2, (remaining - 1) * 1.5))
+                    time.sleep(delay)
+                    progress = read_status(board)
+                    completed = int(progress["tx_ok"]) - int(before["tx_ok"])
+                    print(
+                        f"TRIAL_PROGRESS packets={completed}/{args.packets} "
+                        f"tx_errors={progress['tx_errors']}"
+                    )
+                    if int(progress["tx_ok"]) >= target_tx_ok:
+                        break
+            else:
+                time.sleep(args.seconds)
             answer = exchange(board, "STOP")
             if answer != "OK STOP":
                 raise RuntimeError(answer)
@@ -163,6 +194,7 @@ def main() -> int:
         "sample_rate": 2_500_000,
         "rx_gain_db": args.gain,
         "requested_tx_window_sec": args.seconds,
+        "requested_packets": args.packets,
         "actual_tx_window_sec": stopped_utc - started_utc,
         "before": before,
         "after": after,
@@ -178,7 +210,8 @@ def main() -> int:
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(manifest, indent=2))
     print(f"manifest: {manifest_path}")
-    return 0 if return_code == 0 and transmitted > 0 and lost == 0 else 1
+    packet_target_met = args.packets is None or transmitted >= args.packets
+    return 0 if return_code == 0 and transmitted > 0 and lost == 0 and packet_target_met else 1
 
 
 if __name__ == "__main__":

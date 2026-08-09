@@ -77,3 +77,10 @@ qualification. An earlier 60 s run with the UHD default receive-frame count
 lost 2/32 packets and reported two overflows; that failure is retained in the
 local `outputs/` data and is the reason the validated WSL2 command pins
 `num_recv_frames=256`.
+
+The packet-counted pre-qualification soak subsequently transmitted 105 packets
+(the first fixed-interval controller overshot its 100-packet target by five)
+and received all 105 unique sequences with zero application failures, UHD
+overflows, timeouts or decode-queue drops. The controller was then changed to
+poll inside the 500 ms gap near its target; a 3-packet boundary test stopped at
+exactly 3/3. The soak record is `validation/board-b-autotx-105-packet.json`.
