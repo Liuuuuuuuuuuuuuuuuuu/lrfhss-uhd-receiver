@@ -291,7 +291,7 @@ LoRa Alliance RP002-1.0.5 定義 LR-FHSS 僅用於 uplink，標準 LoRaWAN profi
 - RF A/RX2 或 RF B/RX2 對應 UHD channel 0 或 1。
 - Host format <code>fc32</code>，wire format <code>sc16</code>。
 - Continuous streaming；每次 <code>recv</code> 都檢查 metadata。
-- <code>num_recv_frames=256</code> 增加 WSL2 USB receive buffering。
+- <code>num_recv_frames=512</code> 增加 WSL2 USB receive buffering；256-frame 歷史基準仍保留在 validation 紀錄。
 
 B210 在 FPGA / driver 中完成 RF downconversion、ADC、數位下變頻與 sc16 streaming；UHD 再把 sc16 轉成 C++ <code>std::complex&lt;float&gt;</code>。本專案不從 USB packet 邊界推測 LR-FHSS packet boundary，因為 USB/UHD buffer 邊界與 RF packet 沒有語意關係。
 
@@ -579,7 +579,7 @@ uhd_images_downloader \
 
 ~~~bash
 ./build/lrfhss_rx --uhd --stream --expect-autotx \
-  --device 'type=b200,serial=8000304,num_recv_frames=256' \
+  --device 'type=b200,serial=8000304,num_recv_frames=512' \
   --images "$PWD/uhd_images" \
   --channel 0 --antenna RX2 \
   --freq 923.2e6 --rate 2.5e6 --gain 0 \
@@ -612,7 +612,7 @@ python3 scripts/run_autotx_trial.py \
   --port /dev/ttyACM0 --board B --channel 0 \
   --packets 10000 --gain 0 \
   --packetizer-end-silence-ms 200 \
-  --num-recv-frames 256
+  --num-recv-frames 512
 ~~~
 
 需要脫離目前 terminal：
@@ -653,6 +653,7 @@ trial controller 的時序是：
 - Board B 10,000-packet conducted qualification：10,000 TX、10,000 decode attempts、9,998 unique valid、2 PHY rejects、PER 0.02%；TX error、UHD overflow/timeout、queue drop、duplicate 與 application corruption 均為 0。缺號為 1973、6715；完整證據與可追溯限制記錄於 <code>validation/board-b-qualification-10000.json</code>。
 - Board B random-hop/random-gap regression：200 TX、200 decode attempts、200 unique valid、0 loss；涵蓋 161 個 hop IDs（觀測 5–382）與 304–898 ms gaps，payload/Header hop mismatch、PHY reject、TX/UHD/queue/application error 全為 0。紀錄於 <code>validation/board-b-random-hop-gap-200.json</code>。
 - tight random-gap packetizer sweep：200 ms threshold 在 250–500 與 220–400 ms gap 均為 100/100；降到 180–350 ms 時因 burst 合併僅 72/100。只把 receiver threshold 改成 150 ms 後恢復 100/100，進一步以 120 ms threshold 接收 150–300 ms gap 亦為 100/100（實測最短 153 ms）。所有成功組合均為 0 PHY reject、0 UHD/queue/application error；紀錄於 <code>validation/board-b-tight-gap-sweep.json</code>。
+- low-gap promotion：120–240/90 ms、90–180/60 ms、60–150/35 ms 三個短 gate 均為 200/200。A3 第一個 1,000 包長測因兩次 UHD overflow 集中遺失 5 包；同條件 256-frame replicate 與 512-frame A/B 均為 1000/1000、全錯誤計數為 0。負面結果、失敗 IQ 分類與吞吐比較完整保留於 <code>validation/board-b-low-gap-campaign.json</code>；後續長測預設 512 receive frames。
 
 Unit tests 覆蓋：
 
@@ -716,7 +717,7 @@ Unit tests 覆蓋：
 | 現象 | 優先檢查 |
 |---|---|
 | <code>no LR-FHSS-like signal</code> | LR1121 enabled、center frequency、channel/RX2、接線/天線、attenuation、gain、detector threshold |
-| UHD overflow | WSL2 USB attach、<code>num_recv_frames=256</code>、CPU/USB contention、其他 USRP process |
+| UHD overflow | WSL2 USB attach、<code>num_recv_frames=512</code>、CPU/USB contention、其他 USRP process |
 | 找到 hops 但找不到 sync | sync profile、sample rate、IQ polarity/format、overload、CFO |
 | Header CRC PASS / payload CRC FAIL | fragment timing、missing samples、CR/puncture mismatch、burst truncation |
 | <code>packet burst is truncated</code> | packetizer boundary、run termination tail、RF dropout；先看 UHD overflow 與 TX counter |

@@ -251,3 +251,52 @@ an empirically validated receiver configuration rule, not a universal protocol
 constant. Each sweep point contains 100 conducted single-transmitter packets;
 long-duration PER, OTA fading and overlapping multi-user traffic still require
 separate qualification.
+
+## Low-gap promotion campaign
+
+The packetizer margin was then reduced in staged conducted tests. Full records,
+including the failed long run, are retained in
+`validation/board-b-low-gap-campaign.json`.
+
+| Stage | Random gap | End silence | UHD frames | TX / valid | System errors | Result |
+|---|---:|---:|---:|---:|---|---|
+| A0 promotion | 150–300 ms | 120 ms | 256 | 1000 / 1000 | all zero | PASS |
+| A1 short | 120–240 ms | 90 ms | 256 | 200 / 200 | all zero | PASS |
+| A2 short | 90–180 ms | 60 ms | 256 | 200 / 200 | all zero | PASS |
+| A3 short | 60–150 ms | 35 ms | 256 | 200 / 200 | all zero | PASS |
+| A3 long, first | 60–150 ms | 35 ms | 256 | 1000 / 995 | 2 overflow, 5 timeout, 1 reject, 1 truncated | FAIL |
+| A3 long, replicate | 60–150 ms | 35 ms | 256 | 1000 / 1000 | all zero | PASS |
+| A3 buffer A/B | 60–150 ms | 35 ms | 512 | 1000 / 1000 | all zero | PASS |
+
+The A0 run contained one recorded operator STOP/START pause near packet 115.
+The board and receiver counters still prove 1000/1000 correctness, but its
+wall-clock goodput is flagged and excluded from cadence comparisons. The serial
+diagnostic helper now refuses manual START/STOP while a qualification PID is
+active unless the operator supplies `--force`.
+
+The first A3 long run lost only sequences 270–274. Sequence 269 decoded
+normally, two UHD overflows followed, one shortened job passed Header CRC but
+failed Payload CRC and hop validation, a second shortened job raised `packet
+burst is truncated`, and sequence 275 decoded normally. TX errors, queue drops
+and application failures were zero. The retained jobs are only 36.2 MB and
+25.7 MB, unlike the 63–129 MB multi-packet jobs from the earlier 200 ms boundary
+merge. This classifies the five-packet cluster as a host/USB sample-stream
+interruption rather than a 35 ms packetizer merge or split.
+
+An unchanged 256-frame replicate then passed 1000/1000 without any system
+error. After `num_recv_frames` was made a manifest parameter, a 512-frame run
+also passed 1000/1000. The recommended default is now 512 for subsequent long
+qualification. This is a conservative buffer increase, not proof that overflow
+has been eliminated: one clean 512-frame run is insufficient for that claim,
+and the failed 256-frame run remains part of the reported evidence.
+
+The clean A3 runs establish that 35 ms end silence does not split the present
+waveform under the observed 60–150 ms gaps: decode attempts equal transmitted
+packets, with no decoder failures or PHY rejects. Gross application goodput in
+the clean 1000-packet runs was 165.6 bit/s. Reducing average scheduled silence
+from roughly 225 ms to 105 ms improved gross goodput by only about 9%; the
+approximately 1.44 s packet airtime is now the dominant throughput term.
+
+The next promotion gate is therefore a 10,000-packet A3 run with 512 UHD receive
+frames. Further gap reduction is deferred until that transport-stability run is
+classified.

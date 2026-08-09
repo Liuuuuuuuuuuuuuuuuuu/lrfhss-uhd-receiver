@@ -87,7 +87,7 @@ def main() -> int:
     parser.add_argument("--lead", type=float, default=2.0)
     parser.add_argument("--tail", type=float, default=4.0)
     parser.add_argument("--packetizer-end-silence-ms", type=float, default=200.0)
-    parser.add_argument("--num-recv-frames", type=int, default=256)
+    parser.add_argument("--num-recv-frames", type=int, default=512)
     parser.add_argument("--output-dir", default="outputs/autotx")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, handle_termination)

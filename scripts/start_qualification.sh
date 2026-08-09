@@ -4,7 +4,7 @@ set -euo pipefail
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 packet_count="${1:-10000}"
 packetizer_end_silence_ms="${2:-200}"
-num_recv_frames="${3:-256}"
+num_recv_frames="${3:-512}"
 if [[ ! "$packet_count" =~ ^[1-9][0-9]*$ ]]; then
   echo "packet count must be a positive integer" >&2
   exit 2
