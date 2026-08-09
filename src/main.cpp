@@ -210,6 +210,13 @@ class StreamVerifier {
                 write_failure(item, "application");
                 return;
             }
+            if (app.has_tx_profile && app.hop_sequence != decoded.header.hop_sequence) {
+                ++application_failures_;
+                std::cout << "PHY PASS, application/header hop mismatch: payload="
+                          << app.hop_sequence << " header=" << decoded.header.hop_sequence << '\n';
+                write_failure(item, "application-hop");
+                return;
+            }
 
             const auto session_key = std::make_pair(app.device_id, app.session_id);
             auto& session = sessions_[session_key];
@@ -227,7 +234,11 @@ class StreamVerifier {
                       << " session=0x" << std::hex << std::uppercase << app.session_id << std::dec
                       << " seq=" << app.sequence
                       << " tx_tick_ms=" << app.tx_tick_ms
-                      << " sample_time=" << std::fixed << std::setprecision(3) << sample_time << "s"
+                      << " hop_id=" << decoded.header.hop_sequence;
+            if (app.has_tx_profile) {
+                std::cout << " gap_after_ms=" << app.gap_after_ms;
+            }
+            std::cout << " sample_time=" << std::fixed << std::setprecision(3) << sample_time << "s"
                       << " hop_residual=" << std::setprecision(1)
                       << decoded.hop_sequence.max_abs_residual_hz << "Hz\n";
             if (json_) {
@@ -238,6 +249,12 @@ class StreamVerifier {
                       << ",\"session_id\":" << app.session_id
                       << ",\"sequence\":" << app.sequence
                       << ",\"tx_tick_ms\":" << app.tx_tick_ms
+                      << ",\"hop_sequence\":" << decoded.header.hop_sequence;
+                if (app.has_tx_profile) {
+                    json_ << ",\"payload_hop_sequence\":" << app.hop_sequence
+                          << ",\"gap_after_ms\":" << app.gap_after_ms;
+                }
+                json_
                       << ",\"payload_crc16\":true,\"application_crc32c\":true"
                       << ",\"hop_residual_hz\":" << decoded.hop_sequence.max_abs_residual_hz
                       << "}\n" << std::flush;
@@ -287,8 +304,11 @@ class StreamVerifier {
             json_ << "{\"type\":\"summary\",\"elapsed_sec\":" << elapsed
                   << ",\"received_samples\":" << uhd.received_samples
                   << ",\"uhd_overflows\":" << uhd.overflow_events
+                  << ",\"uhd_timeouts\":" << uhd.timeout_events
                   << ",\"decode_attempts\":" << decode_attempts_
+                  << ",\"decode_failures\":" << decode_failures_
                   << ",\"phy_valid\":" << phy_valid_
+                  << ",\"phy_rejected\":" << phy_failures_
                   << ",\"unique_packets\":" << unique_packets_
                   << ",\"duplicates\":" << duplicates_
                   << ",\"application_failures\":" << application_failures_

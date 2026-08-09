@@ -60,7 +60,7 @@ flowchart LR
 | Board B | <code>/dev/ttyACM0</code> | path0 | 30 dB | RF A / RX2 | <code>--channel 0 --antenna RX2</code> |
 | Board A | <code>/dev/ttyACM1</code> | path1 | 20 + 10 dB | RF B / RX2 | <code>--channel 1 --antenna RX2</code> |
 
-Board B 已燒錄 autonomous firmware，正在用於 packet-counted qualification。Board A 可透過既有 bench serial protocol 做單次閉環；repository 同時可建立 A/B 兩份 autonomous image，但不能只因 image 已產生就假設板上已燒錄該版本。
+Board B 已燒錄 autonomous random-profile firmware（每包隨機 hop ID、300–900 ms 隨機 gap）。Board A 可透過既有 bench serial protocol 做單次閉環；repository 同時可建立 A/B 兩份 fixed/random autonomous image，但不能只因 image 已產生就假設板上已燒錄該版本。
 
 ### 1.2 安全與法規
 
@@ -95,7 +95,7 @@ conducted 測試時，LR1121 與 B210 之間必須維持足夠衰減，避免直
 | Occupied hopping BW code | 9 | 1574.2 kHz |
 | Payload coding rate | 5/6 | RadioLib code 0 |
 | Header replicas | 3 | RadioLib <code>setLrFhssConfig</code> 預設值 |
-| Hop sequence ID | 0x13A (314) | RadioLib 預設值；目前每包固定 |
+| Hop sequence ID | fixed profile：0x13A；random profile：每包由 0–383 選擇 | BW code 9 / FCC grid 的 384 個有效 sequences；Header 仍是 9-bit 欄位 |
 | Frequency hopping | enabled | RadioLib 在 <code>LR_FHSS_BUILD_FRAME</code> 中啟用 |
 | Sync word | 0x12AD101B | RadioLib LR11x0 LR-FHSS 預設；與 MATLAB reference 一致 |
 | Device frequency offset | 0 | frame-builder 參數 |
@@ -126,10 +126,12 @@ MCU 並沒有自行逐 bit 合成 RF waveform。<code>radio.transmit(payload, 32
 3. 建立下一個 32-byte payload。
 4. 呼叫 blocking <code>radio.transmit</code>。
 5. 只有 TX 成功時才增加 <code>tx_ok</code> 與 sequence。
-6. TX 結束後保留 500 ms RF silence。
+6. TX 結束後依 firmware profile 保留固定 500 ms，或 300–900 ms 均勻偽隨機 RF silence。
 7. 重複 3–6。
 
-500 ms gap 是目前單發射端 qualification 的實驗設計，不是 LR-FHSS 或 LoRaWAN 標準要求。它讓接收端能可靠判定 packet boundary，也讓控制程式能在兩包之間精確 STOP。未來追求最大化 LEO 上傳量時，這個 gap 必須逐步縮短，並同步重做 packetizer 與碰撞測試。
+LR-FHSS PHY / RP002 沒有為「一般獨立新 uplink」規定單一固定 packet interval；應用排程、Class A receive windows、重傳 backoff、Regional Parameters 與所在地法規是不同層次的限制。LoRaWAN 的 1–3 秒隨機 <code>RETRANSMIT_TIMEOUT</code> 適用於特定 confirmed retransmission 流程，不能誤寫成所有 LR-FHSS 新封包的固定間隔。
+
+fixed profile 的 500 ms 與 random profile 的 300–900 ms 都是 conducted receiver 實驗參數。random 下限 300 ms 高於 packetizer 的 200 ms end-silence 加 60 ms post-guard，目的是先驗證不規則到達，而不把已知尚未支援的無間隙黏包混入同一實驗。未來追求最大化 LEO 上傳量時，仍需逐步降低下限並重做 packetizer、throughput 與碰撞測試。
 
 韌體啟用 10 秒 independent watchdog。Serial 115200 baud 僅是可選的診斷控制面：
 
@@ -137,24 +139,26 @@ MCU 並沒有自行逐 bit 合成 RF waveform。<code>radio.transmit(payload, 32
 |---|---|
 | <code>START</code> | 啟用發送，下一包立即排程 |
 | <code>STOP</code> | 禁止排程新封包；不能中斷已開始的 blocking TX |
-| <code>STATUS</code> | 回報 board、build、session、next sequence、TX 成功/錯誤與最後 radio code |
+| <code>STATUS</code> | 回報 board、build、session、next sequence、TX 成功/錯誤、random-hop/gap profile、最後 hop 與 radio/config/TX code |
 | <code>PING</code> | 檢查 serial control path |
 
 Serial command 只在 transmission 之間處理；它不是空中協議，也不參與 LR-FHSS payload。
 
 ### 2.4 自訂 32-byte application payload
 
-為了讓每個 packet 都能獨立判斷來源、遺失與內容正確性，我們沒有一直送同一串 bytes，而是定義了版本 1 的測試 payload。所有多位元整數皆使用 big-endian：
+為了讓每個 packet 都能獨立判斷來源、遺失與內容正確性，我們沒有一直送同一串 bytes。decoder 保留版本 1 相容性；random-profile firmware 使用版本 2，把發射端選定的 hop ID 與本包之後的 gap 一併放入 32 bytes。所有多位元整數皆使用 big-endian：
 
 | Byte offset | 長度 | 欄位 | 說明 |
 |---:|---:|---|---|
 | 0–1 | 2 | magic | ASCII <code>LF</code> |
-| 2 | 1 | version | 目前為 1 |
+| 2 | 1 | version | fixed 舊紀錄為 1；目前 random profile 為 2 |
 | 3 | 1 | board ID | ASCII <code>A</code> 或 <code>B</code> |
 | 4–7 | 4 | session ID | MCU UID、Flash boot counter 與 board ID 混合後的 32-bit session |
 | 8–11 | 4 | sequence | 每次成功 TX 後遞增；同一 session 從 0 開始 |
 | 12–15 | 4 | TX tick | 建立 payload 時的 MCU <code>millis()</code> |
-| 16–27 | 12 | deterministic PRBS | 由 board/session/sequence seed 的 xorshift32 pattern |
+| 16–17 | 2 | hop sequence | v2：本包 LR-FHSS Header 應宣告的 hop ID |
+| 18–19 | 2 | gap after packet | v2：本包 TX 完成後排定的 RF silence，ms |
+| 20–27 | 8 | deterministic PRBS | v2：由 board/session/sequence seed 的 xorshift32 pattern；v1 則使用 bytes 16–27 |
 | 28–31 | 4 | CRC32C | 對 bytes 0–27 計算，Castagnoli reflected polynomial <code>0x82F63B78</code> |
 
 session ID 的目的只是區分 reboot 前後的 sequence space，不是密碼學身分或防偽機制。PRBS 讓不同 bit pattern 都能被覆蓋；CRC32C 則是 PHY CRC 之外的 application-level end-to-end check。
@@ -164,6 +168,7 @@ session ID 的目的只是區分 reboot 前後的 sequence space，不是密碼�
 - LR-FHSS Header CRC-8 正確。
 - LR-FHSS payload CRC-16 正確。
 - 實測 hop frequencies 符合 Header 宣告的 sequence。
+- v2 payload 的 hop truth 與 PHY Header hop ID 完全一致。
 - application magic、version、deterministic PRBS 與 CRC32C 正確。
 
 sequence 搭配 board ID 與 session ID，可分辨 packet loss、duplicate、out-of-order 與 reboot，避免把重複解碼誤算成新資料。
@@ -203,7 +208,7 @@ Header 的 40 information bits 由 32-bit PHDR 與 8-bit CRC 組成。下表列�
 | 1 | grid | 0 = FCC / 25.390625 kHz |
 | 1 | hopping enabled | 1 |
 | 4 | bandwidth code | 9 = 1574.2 kHz |
-| 9 | hop sequence ID | 314 / 0x13A |
+| 9 | hop sequence ID | fixed profile 為 314 / 0x13A；random profile 每包為 0–383 的有效值 |
 | 2 | sync index / Header-count encoding | 2；目前 decoder 依此推得 3 replicas |
 | 2 | future use | 0 |
 | 8 | Header CRC-8 | 對前 32 bits 計算；目前向量為 0xAF |
@@ -232,7 +237,7 @@ Payload 的 physical processing model是：
 - CR 5/6 puncturing 後：334 coded bits。
 - 每 fragment 最多 48 coded bits，因此需要 7 個 payload fragments。
 - 加上 3 個 Header replicas，接收器預期共偵測 10 個 hops。
-- 依實際有效 bits 計算，RF airtime 約 1.41 秒；再加韌體的 500 ms gap 與 radio/MCU overhead，目前每包週期約 1.9 秒。
+- 依實際有效 bits 計算，RF airtime 約 1.41 秒；fixed 500 ms gap 的週期約 1.9 秒，random 300–900 ms profile 實測 200 包 TX window 為 404.2 秒。
 
 ### 3.2 與官方 LoRaWAN LR-FHSS 的差異
 
@@ -248,11 +253,11 @@ LoRa Alliance RP002-1.0.5 定義 LR-FHSS 僅用於 uplink，標準 LoRaWAN profi
 | Header replicas | 3 | CR 1/3 用 3；CR 2/3 用 2 | RadioLib generic default；不是依 LoRaWAN CR 規則選擇 |
 | Hopping BW | 1574.2 kHz，code 9 | 137、336 或 1523 kHz | 重現 capture 的 BW code 9 |
 | Grid | 25.390625 kHz FCC-like | FCC-like 25.4 kHz；其他區域 3.9 kHz | 與 capture 及 hop generator 一致 |
-| Hop sequence | 固定 <code>0x13A</code> | 每次 transmission 隨機選擇並在 Header 宣告 | 固定 sequence 讓頻率驗證可重複、易除錯 |
+| Hop sequence | fixed baseline 為 <code>0x13A</code>；random regression 每包由有效 0–383 選擇 | 每次 transmission 隨機選擇並在 Header 宣告 | 先以 fixed 做 bit-exact bring-up，再以 random 驗證 decoder；此項行為已對齊但不代表整體 profile 合規 |
 | 32-byte 上層內容 | 自訂 LF/version/session/sequence/PRBS/CRC32C | LoRaWAN PHYPayload / MAC frame | 建立可觀測的 packet truth 與 corruption check |
 | LoRaWAN MAC | 無 | MHDR、FHDR、DevAddr、FCnt、FPort、MIC 等 | 現階段不讓 join、keys、network server 混入 PHY bring-up |
 | 安全性 | 無加密、無認證；CRC 只偵錯 | LoRaWAN network/application security | bench validation 不把 CRC 誤當 authentication |
-| Channel / duty rules | 固定 923.2 MHz、固定 500 ms gap | 依地區 Regional Parameters 與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
+| Channel / duty rules | 固定 923.2 MHz；fixed 500 ms 或 random 300–900 ms gap | 沒有通用固定新 uplink interval；依 MAC 流程、地區參數與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
 
 因此更精確的描述是：
 
@@ -632,6 +637,7 @@ trial controller 的時序是：
 - fixed-window 長測暴露 packet boundary truncation，確認不是 UHD overflow 或板端 TX error。
 - dynamic spectral packetizer 150-packet phase-coverage regression：150 TX、150 decode attempts、150 unique、0 loss、0 duplicate、0 decode failure、0 application corruption、0 UHD overflow、0 queue drop。
 - Board B 10,000-packet conducted qualification：10,000 TX、10,000 decode attempts、9,998 unique valid、2 PHY rejects、PER 0.02%；TX error、UHD overflow/timeout、queue drop、duplicate 與 application corruption 均為 0。缺號為 1973、6715；完整證據與可追溯限制記錄於 <code>validation/board-b-qualification-10000.json</code>。
+- Board B random-hop/random-gap regression：200 TX、200 decode attempts、200 unique valid、0 loss；涵蓋 161 個 hop IDs（觀測 5–382）與 304–898 ms gaps，payload/Header hop mismatch、PHY reject、TX/UHD/queue/application error 全為 0。紀錄於 <code>validation/board-b-random-hop-gap-200.json</code>。
 
 Unit tests 覆蓋：
 
@@ -681,7 +687,7 @@ Unit tests 覆蓋：
 
 1. 在另一時間點重複 Board B 10,000-packet qualification，並使用新的 reject JSONL/IQ retention 判斷任何失敗的精確 PHY 子原因。
 2. 掃描 RX gain、attenuation、frequency offset 與 SNR，建立 PER waterfall。
-3. 逐步縮短 500 ms gap，找出 packetizer 與 decoder throughput 極限。
+3. 由已通過的 random-gap 300 ms 下限繼續縮短，找出 packetizer 與 decoder throughput 極限。
 4. 加入可控 CFO、Doppler rate、amplitude fade、短 pass window 與 burst traffic model。
 5. 換天線做低功率、近距離 OTA，先重複同一份 acceptance criteria。
 6. Board A/B time-division 多對一，先避免碰撞。
@@ -708,6 +714,8 @@ Unit tests 覆蓋：
 ## 11. 主要規格與實作參考
 
 - [LoRa Alliance RP002-1.0.5 Regional Parameters](https://resources.lora-alliance.org/technical-specifications/rp002-1-0-5-lorawan-regional-parameters)：LR-FHSS uplink physical structure、LoRaWAN sync/CR/Header repetition、regional grid 與 bandwidth。
+- [LoRa Alliance TS001-1.0.4 Link Layer](https://resources.lora-alliance.org/technical-specifications/ts001-1-0-4-lorawan-l2-1-0-4-specification)：Class A receive timing、frame 與 retransmission behavior；不能把重傳 timeout 當成一般新 uplink interval。
+- [Semtech retransmitting uplinks](https://learn.semtech.com/mod/book/view.php?chapterid=153&id=173)：confirmed retransmission 的 1–3 秒 random delay 與 unconfirmed retransmission randomization 說明。
 - [Semtech LR1121 product and documents](https://www.semtech.com/products/wireless-rf/lora-connect/lr1121)：LR1121 datasheet 與 LR-FHSS application notes。
 - [RadioLib 7.6.0](https://github.com/jgromes/RadioLib/tree/7.6.0)：本專案 transmitter 使用的 library version。
 - [RadioLib LR11x0 implementation](https://github.com/jgromes/RadioLib/blob/7.6.0/src/modules/LR11x0/LR11x0.cpp)：<code>beginLRFHSS</code>、default sync/config 與 <code>LR_FHSS_BUILD_FRAME</code> 呼叫路徑。

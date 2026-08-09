@@ -17,6 +17,10 @@ STATUS_RE = re.compile(
     r"AUTOTX board=(?P<board>.).*enabled=(?P<enabled>[01]) "
     r"session=0x(?P<session>[0-9A-Fa-f]+) next_seq=(?P<next_seq>\d+) "
     r"tx_ok=(?P<tx_ok>\d+) tx_errors=(?P<tx_errors>\d+) last_radio=(?P<last_radio>-?\d+)"
+    r"(?: random_hop=(?P<random_hop>[01]) gap_min_ms=(?P<gap_min_ms>\d+) "
+    r"gap_max_ms=(?P<gap_max_ms>\d+) last_hop=(?P<last_hop>\d+) "
+    r"next_gap_ms=(?P<next_gap_ms>\d+)"
+    r"(?: last_config=(?P<last_config>-?\d+) last_tx=(?P<last_tx>-?\d+))?)?"
 )
 
 
@@ -45,7 +49,7 @@ def read_status(connection: serial.Serial) -> dict[str, int | str | bool]:
     if not match:
         raise RuntimeError(f"unrecognized autonomous status: {line}")
     fields = match.groupdict()
-    return {
+    status = {
         "board": fields["board"],
         "enabled": fields["enabled"] == "1",
         "session_id": int(fields["session"], 16),
@@ -55,6 +59,20 @@ def read_status(connection: serial.Serial) -> dict[str, int | str | bool]:
         "last_radio_code": int(fields["last_radio"]),
         "raw": line,
     }
+    if fields["random_hop"] is not None:
+        status.update({
+            "random_hop": fields["random_hop"] == "1",
+            "gap_min_ms": int(fields["gap_min_ms"]),
+            "gap_max_ms": int(fields["gap_max_ms"]),
+            "last_hop": int(fields["last_hop"]),
+            "next_gap_ms": int(fields["next_gap_ms"]),
+        })
+        if fields["last_config"] is not None:
+            status.update({
+                "last_config_code": int(fields["last_config"]),
+                "last_transmit_code": int(fields["last_tx"]),
+            })
+    return status
 
 
 def main() -> int:
@@ -174,17 +192,49 @@ def main() -> int:
                 process.wait(timeout=5.0)
 
     summaries = []
+    packet_events = []
     if events_path.exists():
         for line in events_path.read_text(encoding="utf-8").splitlines():
             event = json.loads(line)
             if event.get("type") == "summary":
                 summaries.append(event)
+            elif event.get("type") == "packet" and event.get("unique"):
+                packet_events.append(event)
     if not summaries:
         raise RuntimeError("receiver produced no JSONL summary")
     summary = summaries[-1]
     transmitted = int(after["tx_ok"]) - int(before["tx_ok"])
     received = int(summary["unique_packets"])
     lost = transmitted - received
+    hop_sequences = [
+        int(event["hop_sequence"]) for event in packet_events
+        if event.get("hop_sequence") is not None
+    ]
+    gaps_after_ms = [
+        int(event["gap_after_ms"]) for event in packet_events
+        if event.get("gap_after_ms") is not None
+    ]
+    hop_mismatches = sum(
+        event.get("payload_hop_sequence") != event.get("hop_sequence")
+        for event in packet_events if event.get("payload_hop_sequence") is not None
+    )
+    observed_profile = {
+        "packets_with_hop_metadata": len(hop_sequences),
+        "unique_hop_sequences": len(set(hop_sequences)),
+        "hop_sequence_min": min(hop_sequences) if hop_sequences else None,
+        "hop_sequence_max": max(hop_sequences) if hop_sequences else None,
+        "consecutive_hop_repeats": sum(
+            current == previous
+            for previous, current in zip(hop_sequences, hop_sequences[1:])
+        ),
+        "payload_header_hop_mismatches": hop_mismatches,
+        "packets_with_gap_metadata": len(gaps_after_ms),
+        "gap_after_ms_min": min(gaps_after_ms) if gaps_after_ms else None,
+        "gap_after_ms_max": max(gaps_after_ms) if gaps_after_ms else None,
+        "gap_after_ms_mean": (
+            sum(gaps_after_ms) / len(gaps_after_ms) if gaps_after_ms else None
+        ),
+    }
     manifest = {
         "schema": "lrfhss-autotx-trial-v1",
         "board": args.board,
@@ -194,6 +244,12 @@ def main() -> int:
         "frequency_hz": 923_200_000,
         "sample_rate": 2_500_000,
         "rx_gain_db": args.gain,
+        "transmitter_profile": {
+            "random_hop": before.get("random_hop"),
+            "gap_min_ms": before.get("gap_min_ms"),
+            "gap_max_ms": before.get("gap_max_ms"),
+        },
+        "observed_profile": observed_profile,
         "requested_tx_window_sec": args.seconds,
         "requested_packets": args.packets,
         "actual_tx_window_sec": stopped_utc - started_utc,

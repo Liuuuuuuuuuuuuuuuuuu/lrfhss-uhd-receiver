@@ -5,15 +5,34 @@ project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fqbn='STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_L476RG'
 sketch="$project_dir/firmware/lr1121_autotx"
 build_id="$(git -C "$project_dir" rev-parse --short HEAD 2>/dev/null || printf unknown)"
+if [[ -n "$(git -C "$project_dir" status --porcelain 2>/dev/null)" ]]; then
+  build_id="${build_id}_dirty"
+fi
+profile="${1:-fixed}"
+
+case "$profile" in
+  fixed)
+    profile_flags=''
+    output_prefix='firmware'
+    ;;
+  random)
+    profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=300UL -DAUTOTX_GAP_MAX_MS=900UL'
+    output_prefix='firmware-random'
+    ;;
+  *)
+    echo "usage: $0 [fixed|random]" >&2
+    exit 2
+    ;;
+esac
 
 for board in A B; do
-  output="$project_dir/build/firmware-$board"
+  output="$project_dir/build/$output_prefix-$board"
   mkdir -p "$output"
   arduino-cli compile \
     --fqbn "$fqbn" \
     --build-path "$output" \
-    --build-property "compiler.cpp.extra_flags=-DAUTOTX_BOARD_ID=$board -DAUTOTX_BUILD_TAG=$build_id" \
+    --build-property "compiler.cpp.extra_flags=-DAUTOTX_BOARD_ID=$board -DAUTOTX_BUILD_TAG=${build_id}_${profile} $profile_flags" \
     "$sketch"
 done
 
-sha256sum "$project_dir"/build/firmware-{A,B}/*.bin
+sha256sum "$project_dir"/build/"$output_prefix"-{A,B}/*.bin

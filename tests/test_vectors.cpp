@@ -47,6 +47,17 @@ int main() {
         damaged[20] ^= 0x01U;
         require(!lrfhss::parse_autotx_payload(damaged).valid,
                 "autonomous payload corruption was not detected");
+        const auto app_v2 = lrfhss::make_autotx_payload_v2(
+            'B', 0x12345678U, 43U, 12000U, 0x17AU, 731U);
+        const auto parsed_v2 = lrfhss::parse_autotx_payload(app_v2);
+        require(parsed_v2.valid && parsed_v2.version == 2 && parsed_v2.has_tx_profile,
+                "autonomous payload v2 round trip failed");
+        require(parsed_v2.hop_sequence == 0x17AU && parsed_v2.gap_after_ms == 731U,
+                "autonomous payload v2 TX profile fields failed");
+        auto damaged_v2 = app_v2;
+        damaged_v2[18] ^= 0x01U;
+        require(!lrfhss::parse_autotx_payload(damaged_v2).valid,
+                "autonomous payload v2 metadata corruption was not detected");
 
         lrfhss::BurstAssemblerConfig burst_config;
         burst_config.sample_rate = 10'000;

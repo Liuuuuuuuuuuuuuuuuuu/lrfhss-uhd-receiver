@@ -26,8 +26,17 @@
 #ifndef AUTOTX_START_DELAY_MS
 #define AUTOTX_START_DELAY_MS 3000UL
 #endif
-#ifndef AUTOTX_GAP_MS
-#define AUTOTX_GAP_MS 500UL
+#ifndef AUTOTX_GAP_MIN_MS
+#define AUTOTX_GAP_MIN_MS 500UL
+#endif
+#ifndef AUTOTX_GAP_MAX_MS
+#define AUTOTX_GAP_MAX_MS AUTOTX_GAP_MIN_MS
+#endif
+#ifndef AUTOTX_RANDOM_HOP
+#define AUTOTX_RANDOM_HOP 0
+#endif
+#ifndef AUTOTX_HOP_SEQUENCE
+#define AUTOTX_HOP_SEQUENCE 0x13A
 #endif
 #ifndef AUTOTX_BUILD_TAG
 #define AUTOTX_BUILD_TAG local
@@ -39,6 +48,17 @@ constexpr uint32_t kBootMagic = 0x4C464253UL;  // LFBS
 constexpr uint32_t kBootCheckXor = 0xA53C91E7UL;
 constexpr size_t kPayloadSize = 32;
 constexpr char kBoardId = AUTOTX_STRINGIFY(AUTOTX_BOARD_ID)[0];
+constexpr uint8_t kBandwidth = RADIOLIB_LRXXXX_LR_FHSS_BW_1574_2;
+constexpr uint8_t kCodingRate = RADIOLIB_LRXXXX_LR_FHSS_CR_5_6;
+constexpr uint8_t kHeaderCount = 3;
+// BW 1574.2 kHz on the FCC grid gives Ngrid=62: six polynomials, 64 seeds each.
+constexpr uint16_t kHopSequenceCount = 6U * 64U;
+static_assert(AUTOTX_GAP_MIN_MS <= AUTOTX_GAP_MAX_MS,
+              "AUTOTX_GAP_MIN_MS must not exceed AUTOTX_GAP_MAX_MS");
+static_assert(AUTOTX_GAP_MAX_MS <= 0xFFFFUL,
+              "AUTOTX_GAP_MAX_MS must fit the payload metadata field");
+static_assert(AUTOTX_HOP_SEQUENCE < kHopSequenceCount,
+              "AUTOTX_HOP_SEQUENCE is invalid for BW 1574.2/FCC grid");
 
 constexpr uint32_t kRfSwitchPins[] = {
     RADIOLIB_LR11X0_DIO5, RADIOLIB_LR11X0_DIO6,
@@ -69,6 +89,10 @@ uint32_t g_txOk = 0;
 uint32_t g_txErrors = 0;
 uint32_t g_nextTxMs = AUTOTX_START_DELAY_MS;
 int16_t g_lastRadioCode = 0;
+int16_t g_lastConfigCode = 0;
+int16_t g_lastTransmitCode = 0;
+uint16_t g_lastHopSequence = AUTOTX_HOP_SEQUENCE;
+uint32_t g_nextGapMs = AUTOTX_GAP_MIN_MS;
 bool g_enabled = true;
 char g_command[32];
 size_t g_commandLength = 0;
@@ -78,6 +102,11 @@ void putU32(uint8_t* out, size_t offset, uint32_t value) {
   out[offset + 1] = static_cast<uint8_t>(value >> 16U);
   out[offset + 2] = static_cast<uint8_t>(value >> 8U);
   out[offset + 3] = static_cast<uint8_t>(value);
+}
+
+void putU16(uint8_t* out, size_t offset, uint16_t value) {
+  out[offset] = static_cast<uint8_t>(value >> 8U);
+  out[offset + 1] = static_cast<uint8_t>(value);
 }
 
 uint32_t crc32c(const uint8_t* data, size_t length) {
@@ -109,18 +138,42 @@ uint32_t nextPrbs(uint32_t& state) {
   return state;
 }
 
-void buildPayload(uint8_t* payload, uint32_t sequence, uint32_t tickMs) {
+uint16_t hopSequenceFor(uint32_t sequence) {
+#if AUTOTX_RANDOM_HOP
+  const uint32_t keyed = g_sessionId ^ (sequence * 0x9E3779B9UL) ^
+                         (static_cast<uint32_t>(static_cast<uint8_t>(kBoardId)) << 24U) ^
+                         0x484F5053UL;  // HOPS
+  return static_cast<uint16_t>(mix32(keyed) % kHopSequenceCount);
+#else
+  (void)sequence;
+  return AUTOTX_HOP_SEQUENCE;
+#endif
+}
+
+uint32_t gapFor(uint32_t sequence) {
+  constexpr uint32_t span = AUTOTX_GAP_MAX_MS - AUTOTX_GAP_MIN_MS + 1UL;
+  if (span == 1UL) return AUTOTX_GAP_MIN_MS;
+  const uint32_t keyed = g_sessionId ^ (sequence * 0x85EBCA6BUL) ^
+                         (static_cast<uint32_t>(static_cast<uint8_t>(kBoardId)) << 16U) ^
+                         0x47415053UL;  // GAPS
+  return AUTOTX_GAP_MIN_MS + (mix32(keyed) % span);
+}
+
+void buildPayload(uint8_t* payload, uint32_t sequence, uint32_t tickMs,
+                  uint16_t hopSequence, uint16_t gapAfterMs) {
   memset(payload, 0, kPayloadSize);
   payload[0] = 'L';
   payload[1] = 'F';
-  payload[2] = 1;
+  payload[2] = 2;
   payload[3] = static_cast<uint8_t>(kBoardId);
   putU32(payload, 4, g_sessionId);
   putU32(payload, 8, sequence);
   putU32(payload, 12, tickMs);
+  putU16(payload, 16, hopSequence);
+  putU16(payload, 18, gapAfterMs);
   uint32_t state = g_sessionId ^ (sequence * 0x9E3779B9UL) ^
                    (static_cast<uint32_t>(static_cast<uint8_t>(kBoardId)) << 24U);
-  for (size_t offset = 16; offset < 28; offset += 4) {
+  for (size_t offset = 20; offset < 28; offset += 4) {
     putU32(payload, offset, nextPrbs(state));
   }
   putU32(payload, 28, crc32c(payload, 28));
@@ -158,7 +211,21 @@ void printStatus() {
   Serial.print(" tx_errors=");
   Serial.print(g_txErrors);
   Serial.print(" last_radio=");
-  Serial.println(g_lastRadioCode);
+  Serial.print(g_lastRadioCode);
+  Serial.print(" random_hop=");
+  Serial.print(AUTOTX_RANDOM_HOP ? 1 : 0);
+  Serial.print(" gap_min_ms=");
+  Serial.print(AUTOTX_GAP_MIN_MS);
+  Serial.print(" gap_max_ms=");
+  Serial.print(AUTOTX_GAP_MAX_MS);
+  Serial.print(" last_hop=");
+  Serial.print(g_lastHopSequence);
+  Serial.print(" next_gap_ms=");
+  Serial.print(g_nextGapMs);
+  Serial.print(" last_config=");
+  Serial.print(g_lastConfigCode);
+  Serial.print(" last_tx=");
+  Serial.println(g_lastTransmitCode);
 }
 
 void handleCommand(const char* command) {
@@ -201,8 +268,8 @@ void setup() {
   radio.setRfSwitchTable(kRfSwitchPins, kRfSwitchTable);
   g_lastRadioCode = radio.beginLRFHSS(
       AUTOTX_FREQUENCY_MHZ,
-      RADIOLIB_LRXXXX_LR_FHSS_BW_1574_2,
-      RADIOLIB_LRXXXX_LR_FHSS_CR_5_6,
+      kBandwidth,
+      kCodingRate,
       false,
       AUTOTX_POWER_DBM,
       0.0f);  // E655V01A uses an XTAL, not a TCXO.
@@ -225,18 +292,35 @@ void loop() {
 
   uint8_t payload[kPayloadSize];
   const uint32_t sequence = g_sequence;
-  buildPayload(payload, sequence, millis());
-  g_lastRadioCode = radio.transmit(payload, sizeof(payload));
+  g_lastHopSequence = hopSequenceFor(sequence);
+  g_nextGapMs = gapFor(sequence);
+  buildPayload(payload, sequence, millis(), g_lastHopSequence,
+               static_cast<uint16_t>(g_nextGapMs));
+  g_lastConfigCode = radio.setLrFhssConfig(
+      kBandwidth, kCodingRate, kHeaderCount, g_lastHopSequence);
+  if (g_lastConfigCode == RADIOLIB_ERR_NONE) {
+    g_lastTransmitCode = radio.transmit(payload, sizeof(payload));
+  } else {
+    g_lastTransmitCode = RADIOLIB_ERR_NONE;
+  }
+  g_lastRadioCode = g_lastConfigCode != RADIOLIB_ERR_NONE
+      ? g_lastConfigCode : g_lastTransmitCode;
   if (g_lastRadioCode == RADIOLIB_ERR_NONE) {
     ++g_txOk;
     ++g_sequence;
     Serial.print("TXDONE seq=");
-    Serial.println(sequence);
+    Serial.print(sequence);
+    Serial.print(" hop=");
+    Serial.print(g_lastHopSequence);
+    Serial.print(" gap_ms=");
+    Serial.println(g_nextGapMs);
   } else {
     ++g_txErrors;
-    Serial.print("TXERR code=");
+    Serial.print("TXERR stage=");
+    Serial.print(g_lastConfigCode == RADIOLIB_ERR_NONE ? "transmit" : "config");
+    Serial.print(" code=");
     Serial.println(g_lastRadioCode);
   }
-  g_nextTxMs = millis() + AUTOTX_GAP_MS;
+  g_nextTxMs = millis() + g_nextGapMs;
   IWatchdog.reload();
 }

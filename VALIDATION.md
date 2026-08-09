@@ -153,3 +153,44 @@ their three validation flags and received/calculated CRC values to JSONL, and
 the bounded trial supplies a failure directory so each rejected IQ window can
 be replayed offline. This instrumentation does not alter the 10,000-packet
 result above; it closes the identified observability gap for later experiments.
+
+## Board B random-hop / random-gap regression
+
+The next conducted regression used the same path0 / 30 dB / RF A RX2 path,
+923.2 MHz center, 2.5 MS/s and 0 dB B210 gain. The transmitter selected a new
+pseudorandom LR-FHSS hop sequence for every packet and a pseudorandom RF-silent
+gap in the inclusive 300–900 ms range. Payload version 2 carried the selected
+hop ID and post-packet gap as end-to-end truth. The curated record is
+`validation/board-b-random-hop-gap-200.json`.
+
+The initial pretest sampled the entire 9-bit Header field (0–511) and exposed a
+profile constraint: BW code 9 on the FCC grid has Ngrid=62, implemented by six
+polynomials with 64 seeds each, so only IDs 0–383 are valid. Values above that
+range caused LR1121 `LR_FHSS_BUILD_FRAME` to return RadioLib `-706`. The board
+was stopped before receiver qualification, the selection range was corrected,
+and the final result below contains no such error.
+
+- board TX counter: exactly 200 packets, sequences 2 through 201
+- receiver: 200 decode attempts and 200 unique valid packets
+- packet success rate: 100%; PER: 0/200
+- 161 unique hop IDs observed; range 5 through 382; no consecutive repeat
+- payload/Header hop-ID mismatch: 0
+- scheduled gap range observed in payload: 304 through 898 ms; mean 592.715 ms
+- TX/config errors / PHY rejects / decoder exceptions: 0 / 0 / 0
+- UHD overflow / timeout / decode-queue drops: 0 / 0 / 0
+- duplicates / application failures / sequence gaps: 0 / 0 / 0
+- receiver exit code: 0
+- TX window: 404.220 s; receiver elapsed time: 410.234 s
+
+This verifies that continuous UHD reception, spectral packetization and C++
+decoding do not depend on a fixed 500 ms cadence, and that the decoder follows
+the per-packet Header hop ID across a broad valid sequence set. It does not by
+itself establish LoRaWAN compliance: sync word, CR, occupied hopping bandwidth
+and application/MAC format remain the project's generic test profile.
+
+RP002 requires the LR-FHSS channel/hopping sequence to be randomly selected for
+each transmission, but does not impose one universal interval between ordinary
+new uplinks. LoRaWAN Class A receive timing, retransmission backoff, regional
+parameters and local regulation are separate constraints. The 300–900 ms range
+is therefore explicitly an irregular-arrival receiver test, not a claimed
+LoRaWAN or OTA-compliant transmission schedule.
