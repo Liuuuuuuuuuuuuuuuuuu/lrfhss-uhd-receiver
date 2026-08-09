@@ -23,6 +23,7 @@ struct Config {
     double detector_score_db = 35.0;
     double hop_change_hz = 10e3;
     double header_classify_sec = 0.16;
+    double packet_gap_sec = 0.20;
 
     double header_pad_sec = 0.030;
     int demod_sps = 16;
@@ -43,6 +44,8 @@ struct Hop {
     std::size_t number = 0;
     double start_sec = 0;
     double end_sec = 0;
+    double observed_start_sec = 0;
+    double observed_end_sec = 0;
     double frequency_offset_hz = 0;
     double score_db = 0;
     HopType type = HopType::Payload;

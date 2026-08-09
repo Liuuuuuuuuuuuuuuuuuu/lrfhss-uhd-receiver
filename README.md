@@ -92,6 +92,18 @@ uhd_images_downloader \
   --channel 0 --gain 25 --duration 2 --repeat 0
 ```
 
+不中斷 UHD 串流、重疊視窗解碼與 autonomous payload 即時驗證：
+
+```bash
+./build/lrfhss_rx --uhd --stream --expect-autotx \
+  --device 'type=b200,serial=8000304,num_recv_frames=256' \
+  --channel 0 --antenna RX2 --freq 923.2e6 --rate 2.5e6 --gain 0 \
+  --window 3 --step 1.5 --run-seconds 60 \
+  --jsonl outputs/autotx/events.jsonl
+```
+
+UHD 在 decoder worker 執行時仍持續接收。相鄰封包會先依 RF 靜默間隔分群，重疊視窗造成的重複結果則以 `(device, session, sequence)` 去重。`num_recv_frames=256` 是目前 WSL2/B210 長時間試驗避免 USB receive overflow 的必要 bench 設定。
+
 B210 input 對應為 `--channel 0 --antenna RX2` 使用 RF A/RX2，`--channel 1 --antenna RX2` 使用 RF B/RX2。
 
 ### 目前雙板接線
@@ -115,7 +127,34 @@ B210 input 對應為 `--channel 0 --antenna RX2` 使用 RF A/RX2，`--channel 1 
 
 腳本會先核對 board ID 與 `lrfhss_tx` capability，再 commit LR-FHSS configuration；只有在 UHD 回報開始取樣後才送一次 `TX`。預設 TX power 是 -9 dBm，經 30 dB 衰減後約 -39 dBm 到達 B210。
 
-目前即時模式是「擷取一個視窗、解碼、再擷取下一個視窗」，適合先完成閉環驗證；它不是無縫串流，視窗處理期間可能漏掉封包。確認 RF 與 decoder 一致後，再把擷取與解碼改成雙 buffer/queue 即可做到不中斷串流。
+舊的 `--repeat` 模式仍是「擷取、解碼、再擷取」並保留作回歸測試；需要 realtime 時使用 `--stream`。
+
+## 5. 上電自主 LR1121 發射
+
+`firmware/lr1121_autotx/` 是針對目前 LR1121DVK1TCKS + NUCLEO-L476RG pin map 的 autonomous firmware。它不等待 Serial，開機三秒後自動以 923.2 MHz、-9 dBm、BW 1574.2 kHz、CR 5/6 持續發送 32-byte 封包；包與包之間保留 500 ms 靜默供第一階段可靠性驗證。
+
+每包包含 board ID、由 MCU UID 與 Flash boot counter 組成的 session ID、sequence、TX tick、12-byte deterministic PRBS 與 CRC32C。接收端會同時驗證 LR-FHSS CRC-16、CRC32C 及 PRBS，因此可以分辨遺失、重複、亂序與 silent corruption。
+
+```bash
+# 建立 A/B 兩份映像
+bash scripts/build_autotx_firmware.sh
+
+# 查詢、停止或重新開始已燒錄的板 B
+/home/liuuu/LEO-LinkScope-dualrx/.venv/bin/python \
+  scripts/autotx_serial.py /dev/ttyACM0 --command STATUS
+```
+
+Serial 僅是診斷控制介面；拔除資料連線、重新供電後仍會自動開始。完整燒錄與安全注意事項見 `firmware/BUILD.md`。
+
+有板端 TX counter 真值的 bounded conducted trial：
+
+```bash
+/home/liuuu/LEO-LinkScope-dualrx/.venv/bin/python \
+  scripts/run_autotx_trial.py --port /dev/ttyACM0 --board B \
+  --channel 0 --seconds 60 --gain 0
+```
+
+腳本會先 STOP、記錄 TX counter，等 UHD ready 後 START，在指定窗口結束後 STOP，最後輸出 JSONL、log 與 manifest。純上電 autonomous 行為與精確 PER 計量因此能分開驗證。
 
 ## 專案內容
 

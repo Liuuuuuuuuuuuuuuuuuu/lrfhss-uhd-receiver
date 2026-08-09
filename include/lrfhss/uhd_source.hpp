@@ -2,6 +2,8 @@
 
 #include "lrfhss/decoder.hpp"
 
+#include <cstdint>
+#include <memory>
 #include <string>
 
 namespace lrfhss {
@@ -19,5 +21,30 @@ struct UhdCaptureConfig {
 };
 
 std::vector<Sample> capture_uhd(const UhdCaptureConfig& cfg);
+
+struct UhdStreamStats {
+    std::uint64_t received_samples = 0;
+    std::uint64_t overflow_events = 0;
+    std::uint64_t timeout_events = 0;
+};
+
+class UhdRxStream {
+ public:
+    explicit UhdRxStream(const UhdCaptureConfig& cfg);
+    ~UhdRxStream();
+    UhdRxStream(const UhdRxStream&) = delete;
+    UhdRxStream& operator=(const UhdRxStream&) = delete;
+
+    std::size_t max_samples() const;
+    double actual_rate() const;
+    std::size_t receive(Sample* destination, std::size_t capacity,
+                        double timeout_sec = 1.0);
+    void stop();
+    UhdStreamStats stats() const;
+
+ private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 } // namespace lrfhss

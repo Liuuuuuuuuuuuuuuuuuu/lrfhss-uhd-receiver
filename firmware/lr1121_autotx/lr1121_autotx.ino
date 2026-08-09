@@ -1,0 +1,242 @@
+// Autonomous LR-FHSS transmitter for the validated LR1121DVK1TCKS + NUCLEO-L476RG.
+//
+// USB/serial is optional: after power-on this firmware configures LR1121 and
+// continuously sends uniquely verifiable 32-byte packets. Serial commands
+// START, STOP and STATUS are handled between blocking transmissions.
+
+#include <Arduino.h>
+#include <EEPROM.h>
+#include <IWatchdog.h>
+#include <RadioLib.h>
+#include "stm32l4xx_hal.h"
+
+#ifndef AUTOTX_BOARD_ID
+#error "Build with -DAUTOTX_BOARD_ID=A or B"
+#endif
+
+#define AUTOTX_STRINGIFY_INNER(x) #x
+#define AUTOTX_STRINGIFY(x) AUTOTX_STRINGIFY_INNER(x)
+
+#ifndef AUTOTX_FREQUENCY_MHZ
+#define AUTOTX_FREQUENCY_MHZ 923.2f
+#endif
+#ifndef AUTOTX_POWER_DBM
+#define AUTOTX_POWER_DBM -9
+#endif
+#ifndef AUTOTX_START_DELAY_MS
+#define AUTOTX_START_DELAY_MS 3000UL
+#endif
+#ifndef AUTOTX_GAP_MS
+#define AUTOTX_GAP_MS 500UL
+#endif
+#ifndef AUTOTX_BUILD_TAG
+#define AUTOTX_BUILD_TAG local
+#endif
+
+namespace {
+
+constexpr uint32_t kBootMagic = 0x4C464253UL;  // LFBS
+constexpr uint32_t kBootCheckXor = 0xA53C91E7UL;
+constexpr size_t kPayloadSize = 32;
+constexpr char kBoardId = AUTOTX_STRINGIFY(AUTOTX_BOARD_ID)[0];
+
+constexpr uint32_t kRfSwitchPins[] = {
+    RADIOLIB_LR11X0_DIO5, RADIOLIB_LR11X0_DIO6,
+    RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC};
+const Module::RfSwitchMode_t kRfSwitchTable[] = {
+    {LR11x0::MODE_STBY,  {LOW,  LOW}},
+    {LR11x0::MODE_RX,    {HIGH, LOW}},
+    {LR11x0::MODE_TX,    {HIGH, HIGH}},
+    {LR11x0::MODE_TX_HP, {LOW,  HIGH}},
+    {LR11x0::MODE_TX_HF, {LOW,  LOW}},
+    {LR11x0::MODE_GNSS,  {LOW,  LOW}},
+    {LR11x0::MODE_WIFI,  {LOW,  LOW}},
+    END_OF_MODE_TABLE,
+};
+
+// Verified shield-to-Nucleo pin map: NSS D7, IRQ D5, RESET A0, BUSY D3.
+LR1121 radio = new Module(D7, D5, A0, D3);
+
+struct BootRecord {
+  uint32_t magic;
+  uint32_t count;
+  uint32_t check;
+};
+
+uint32_t g_sessionId = 0;
+uint32_t g_sequence = 0;
+uint32_t g_txOk = 0;
+uint32_t g_txErrors = 0;
+uint32_t g_nextTxMs = AUTOTX_START_DELAY_MS;
+int16_t g_lastRadioCode = 0;
+bool g_enabled = true;
+char g_command[32];
+size_t g_commandLength = 0;
+
+void putU32(uint8_t* out, size_t offset, uint32_t value) {
+  out[offset] = static_cast<uint8_t>(value >> 24U);
+  out[offset + 1] = static_cast<uint8_t>(value >> 16U);
+  out[offset + 2] = static_cast<uint8_t>(value >> 8U);
+  out[offset + 3] = static_cast<uint8_t>(value);
+}
+
+uint32_t crc32c(const uint8_t* data, size_t length) {
+  uint32_t crc = 0xFFFFFFFFUL;
+  for (size_t i = 0; i < length; ++i) {
+    crc ^= data[i];
+    for (int bit = 0; bit < 8; ++bit) {
+      const uint32_t mask = 0UL - (crc & 1UL);
+      crc = (crc >> 1U) ^ (0x82F63B78UL & mask);
+    }
+  }
+  return ~crc;
+}
+
+uint32_t mix32(uint32_t value) {
+  value ^= value >> 16U;
+  value *= 0x7FEB352DUL;
+  value ^= value >> 15U;
+  value *= 0x846CA68BUL;
+  value ^= value >> 16U;
+  return value;
+}
+
+uint32_t nextPrbs(uint32_t& state) {
+  if (state == 0) state = 0x6D2B79F5UL;
+  state ^= state << 13U;
+  state ^= state >> 17U;
+  state ^= state << 5U;
+  return state;
+}
+
+void buildPayload(uint8_t* payload, uint32_t sequence, uint32_t tickMs) {
+  memset(payload, 0, kPayloadSize);
+  payload[0] = 'L';
+  payload[1] = 'F';
+  payload[2] = 1;
+  payload[3] = static_cast<uint8_t>(kBoardId);
+  putU32(payload, 4, g_sessionId);
+  putU32(payload, 8, sequence);
+  putU32(payload, 12, tickMs);
+  uint32_t state = g_sessionId ^ (sequence * 0x9E3779B9UL) ^
+                   (static_cast<uint32_t>(static_cast<uint8_t>(kBoardId)) << 24U);
+  for (size_t offset = 16; offset < 28; offset += 4) {
+    putU32(payload, offset, nextPrbs(state));
+  }
+  putU32(payload, 28, crc32c(payload, 28));
+}
+
+uint32_t beginSession() {
+  BootRecord record{};
+  EEPROM.get(0, record);
+  if (record.magic != kBootMagic ||
+      record.check != (record.magic ^ record.count ^ kBootCheckXor)) {
+    record.magic = kBootMagic;
+    record.count = 0;
+  }
+  ++record.count;
+  record.check = record.magic ^ record.count ^ kBootCheckXor;
+  EEPROM.put(0, record);  // one emulated-EEPROM update per boot, never per packet
+
+  const uint32_t uid = HAL_GetUIDw0() ^ mix32(HAL_GetUIDw1()) ^ mix32(HAL_GetUIDw2());
+  return mix32(uid ^ record.count ^ (static_cast<uint32_t>(kBoardId) << 24U));
+}
+
+void printStatus() {
+  Serial.print("AUTOTX board=");
+  Serial.print(kBoardId);
+  Serial.print(" build=");
+  Serial.print(AUTOTX_STRINGIFY(AUTOTX_BUILD_TAG));
+  Serial.print(" enabled=");
+  Serial.print(g_enabled ? 1 : 0);
+  Serial.print(" session=0x");
+  Serial.print(g_sessionId, HEX);
+  Serial.print(" next_seq=");
+  Serial.print(g_sequence);
+  Serial.print(" tx_ok=");
+  Serial.print(g_txOk);
+  Serial.print(" tx_errors=");
+  Serial.print(g_txErrors);
+  Serial.print(" last_radio=");
+  Serial.println(g_lastRadioCode);
+}
+
+void handleCommand(const char* command) {
+  if (strcmp(command, "START") == 0) {
+    g_enabled = true;
+    g_nextTxMs = millis();
+    Serial.println("OK START");
+  } else if (strcmp(command, "STOP") == 0) {
+    g_enabled = false;
+    Serial.println("OK STOP");
+  } else if (strcmp(command, "STATUS") == 0 || strcmp(command, "STATUS?") == 0) {
+    printStatus();
+  } else if (strcmp(command, "PING") == 0) {
+    Serial.println("OK PING");
+  } else if (*command != '\0') {
+    Serial.println("ERR commands=START,STOP,STATUS,PING");
+  }
+}
+
+void pollSerial() {
+  while (Serial.available()) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r' || c == '\n') {
+      if (g_commandLength != 0) {
+        g_command[g_commandLength] = '\0';
+        handleCommand(g_command);
+        g_commandLength = 0;
+      }
+    } else if (g_commandLength + 1 < sizeof(g_command)) {
+      g_command[g_commandLength++] = c;
+    }
+  }
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  g_sessionId = beginSession();
+  radio.setRfSwitchTable(kRfSwitchPins, kRfSwitchTable);
+  g_lastRadioCode = radio.beginLRFHSS(
+      AUTOTX_FREQUENCY_MHZ,
+      RADIOLIB_LRXXXX_LR_FHSS_BW_1574_2,
+      RADIOLIB_LRXXXX_LR_FHSS_CR_5_6,
+      false,
+      AUTOTX_POWER_DBM,
+      0.0f);  // E655V01A uses an XTAL, not a TCXO.
+
+  if (g_lastRadioCode != RADIOLIB_ERR_NONE) {
+    g_enabled = false;
+    Serial.print("AUTOTX INIT ERROR ");
+    Serial.println(g_lastRadioCode);
+  } else {
+    printStatus();
+  }
+  IWatchdog.begin(10000000UL);
+  g_nextTxMs = millis() + AUTOTX_START_DELAY_MS;
+}
+
+void loop() {
+  pollSerial();
+  IWatchdog.reload();
+  if (!g_enabled || static_cast<int32_t>(millis() - g_nextTxMs) < 0) return;
+
+  uint8_t payload[kPayloadSize];
+  const uint32_t sequence = g_sequence;
+  buildPayload(payload, sequence, millis());
+  g_lastRadioCode = radio.transmit(payload, sizeof(payload));
+  if (g_lastRadioCode == RADIOLIB_ERR_NONE) {
+    ++g_txOk;
+    ++g_sequence;
+    Serial.print("TXDONE seq=");
+    Serial.println(sequence);
+  } else {
+    ++g_txErrors;
+    Serial.print("TXERR code=");
+    Serial.println(g_lastRadioCode);
+  }
+  g_nextTxMs = millis() + AUTOTX_GAP_MS;
+  IWatchdog.reload();
+}

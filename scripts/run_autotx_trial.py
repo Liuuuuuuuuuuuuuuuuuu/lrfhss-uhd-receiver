@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Run a bounded autonomous-TX conducted trial with exact board-side truth."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import signal
+import subprocess
+import threading
+import time
+
+import serial
+
+
+STATUS_RE = re.compile(
+    r"AUTOTX board=(?P<board>.).*enabled=(?P<enabled>[01]) "
+    r"session=0x(?P<session>[0-9A-Fa-f]+) next_seq=(?P<next_seq>\d+) "
+    r"tx_ok=(?P<tx_ok>\d+) tx_errors=(?P<tx_errors>\d+) last_radio=(?P<last_radio>-?\d+)"
+)
+
+
+def exchange(connection: serial.Serial, command: str, timeout: float = 8.0) -> str:
+    connection.reset_input_buffer()
+    connection.write((command + "\n").encode("ascii"))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        line = connection.readline().decode(errors="replace").strip()
+        if not line:
+            continue
+        if command == "STATUS" and line.startswith("AUTOTX "):
+            return line
+        if command != "STATUS" and (line.startswith("OK ") or line.startswith("ERR ")):
+            return line
+    raise RuntimeError(f"board did not answer {command!r} within {timeout} seconds")
+
+
+def read_status(connection: serial.Serial) -> dict[str, int | str | bool]:
+    line = exchange(connection, "STATUS")
+    match = STATUS_RE.fullmatch(line)
+    if not match:
+        raise RuntimeError(f"unrecognized autonomous status: {line}")
+    fields = match.groupdict()
+    return {
+        "board": fields["board"],
+        "enabled": fields["enabled"] == "1",
+        "session_id": int(fields["session"], 16),
+        "next_sequence": int(fields["next_seq"]),
+        "tx_ok": int(fields["tx_ok"]),
+        "tx_errors": int(fields["tx_errors"]),
+        "last_radio_code": int(fields["last_radio"]),
+        "raw": line,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", default="/dev/ttyACM0")
+    parser.add_argument("--board", default="B")
+    parser.add_argument("--channel", type=int, default=0)
+    parser.add_argument("--seconds", type=float, default=60.0)
+    parser.add_argument("--gain", type=float, default=0.0)
+    parser.add_argument("--lead", type=float, default=2.0)
+    parser.add_argument("--tail", type=float, default=4.0)
+    parser.add_argument("--output-dir", default="outputs/autotx")
+    args = parser.parse_args()
+
+    project = Path(__file__).resolve().parents[1]
+    output_dir = project / args.output_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    prefix = output_dir / f"board-{args.board.lower()}-{stamp}"
+    events_path = prefix.with_suffix(".jsonl")
+    log_path = prefix.with_suffix(".log")
+    manifest_path = prefix.with_suffix(".manifest.json")
+
+    with serial.Serial(args.port, 115200, timeout=0.25) as board:
+        exchange(board, "STOP")
+        before = read_status(board)
+        if before["board"] != args.board:
+            raise RuntimeError(f"{args.port} is board {before['board']}, expected {args.board}")
+
+        command = [
+            str(project / "build/lrfhss_rx"),
+            "--uhd", "--stream", "--expect-autotx",
+            "--device", "type=b200,serial=8000304,num_recv_frames=256",
+            "--images", str(project / "uhd_images"),
+            "--channel", str(args.channel), "--antenna", "RX2",
+            "--freq", "923.2e6", "--rate", "2.5e6", "--gain", str(args.gain),
+            "--window", "3", "--step", "1.5",
+            "--jsonl", str(events_path),
+        ]
+        process = subprocess.Popen(
+            command,
+            cwd=project,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        ready = threading.Event()
+        lines: list[str] = []
+
+        def copy_output() -> None:
+            assert process.stdout is not None
+            with log_path.open("w", encoding="utf-8") as log:
+                for line in process.stdout:
+                    lines.append(line)
+                    print(line, end="", flush=True)
+                    log.write(line)
+                    log.flush()
+                    if "UHD locked settings:" in line:
+                        ready.set()
+
+        reader = threading.Thread(target=copy_output, daemon=True)
+        reader.start()
+        try:
+            if not ready.wait(20.0):
+                raise RuntimeError("receiver did not become ready")
+            time.sleep(args.lead)
+            answer = exchange(board, "START")
+            if answer != "OK START":
+                raise RuntimeError(answer)
+            started_utc = time.time()
+            time.sleep(args.seconds)
+            answer = exchange(board, "STOP")
+            if answer != "OK STOP":
+                raise RuntimeError(answer)
+            stopped_utc = time.time()
+            after = read_status(board)
+            time.sleep(args.tail)
+            process.send_signal(signal.SIGINT)
+            return_code = process.wait(timeout=30.0)
+            reader.join(timeout=5.0)
+        finally:
+            try:
+                exchange(board, "STOP", timeout=3.0)
+            except Exception:
+                pass
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5.0)
+
+    summaries = []
+    if events_path.exists():
+        for line in events_path.read_text(encoding="utf-8").splitlines():
+            event = json.loads(line)
+            if event.get("type") == "summary":
+                summaries.append(event)
+    if not summaries:
+        raise RuntimeError("receiver produced no JSONL summary")
+    summary = summaries[-1]
+    transmitted = int(after["tx_ok"]) - int(before["tx_ok"])
+    received = int(summary["unique_packets"])
+    lost = transmitted - received
+    manifest = {
+        "schema": "lrfhss-autotx-trial-v1",
+        "board": args.board,
+        "port": args.port,
+        "usrp_serial": "8000304",
+        "channel": args.channel,
+        "frequency_hz": 923_200_000,
+        "sample_rate": 2_500_000,
+        "rx_gain_db": args.gain,
+        "requested_tx_window_sec": args.seconds,
+        "actual_tx_window_sec": stopped_utc - started_utc,
+        "before": before,
+        "after": after,
+        "transmitted_packets": transmitted,
+        "received_unique_packets": received,
+        "lost_packets": lost,
+        "packet_error_rate": (lost / transmitted) if transmitted else None,
+        "receiver": summary,
+        "receiver_exit_code": return_code,
+        "events": str(events_path),
+        "log": str(log_path),
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(manifest, indent=2))
+    print(f"manifest: {manifest_path}")
+    return 0 if return_code == 0 and transmitted > 0 and lost == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

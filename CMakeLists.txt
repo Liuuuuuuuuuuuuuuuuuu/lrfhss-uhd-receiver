@@ -12,6 +12,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFTW3F REQUIRED IMPORTED_TARGET fftw3f)
 
 add_library(lrfhss_decoder
+    src/autotx_payload.cpp
     src/decoder.cpp
 )
 target_include_directories(lrfhss_decoder PUBLIC include)
@@ -20,6 +21,7 @@ target_compile_options(lrfhss_decoder PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(lrfhss_rx src/main.cpp)
 target_link_libraries(lrfhss_rx PRIVATE lrfhss_decoder)
+target_compile_options(lrfhss_rx PRIVATE -Wall -Wextra -Wpedantic)
 
 if(LRFHSS_ENABLE_UHD)
     find_package(UHD 4.0 REQUIRED)

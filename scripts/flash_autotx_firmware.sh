@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 1 || ! "$1" =~ ^[AB]$ ]]; then
+  echo "usage: $0 A|B" >&2
+  exit 2
+fi
+
+board="$1"
+project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+case "$board" in
+  A) expected_serial='0670FF3234584D3043215150' ;;
+  B) expected_serial='066CFF3031454D3043073845' ;;
+esac
+
+shopt -s nullglob
+probes=(/dev/serial/by-id/usb-STMicroelectronics_STM32_STLink_*-if02)
+if [[ ${#probes[@]} -ne 1 ]]; then
+  echo "refusing to flash: attach exactly one ST-Link to WSL2; found ${#probes[@]}" >&2
+  exit 1
+fi
+if [[ "${probes[0]}" != *"$expected_serial"* ]]; then
+  echo "refusing to flash board $board: attached probe is ${probes[0]}" >&2
+  echo "expected ST-Link serial $expected_serial" >&2
+  exit 1
+fi
+
+image="$project_dir/build/firmware-$board/lr1121_autotx.ino.elf"
+if [[ ! -f "$image" ]]; then
+  echo "missing $image; run scripts/build_autotx_firmware.sh first" >&2
+  exit 1
+fi
+
+openocd_root="$HOME/.arduino15/packages/STMicroelectronics/tools/xpack-openocd/0.12.0-6"
+"$openocd_root/bin/openocd" \
+  -s "$openocd_root/openocd/scripts" \
+  -f interface/stlink.cfg \
+  -f target/stm32l4x.cfg \
+  -c "program $image verify reset exit"

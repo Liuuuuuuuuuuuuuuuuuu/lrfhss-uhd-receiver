@@ -1,4 +1,5 @@
 #include "lrfhss/decoder.hpp"
+#include "lrfhss/autotx_payload.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -28,6 +29,20 @@ int main() {
             0x13,0x0B,0x2C,0x96,0x2F,0x2D,0x91,0xBE,0xF1,0x80,0x87,0xD0,0x7C,0x32,0x3F,0x5B};
         require(lrfhss::crc16(whitened) == 0x5094, "CRC-16 vector failed");
         require(lrfhss::dewhiten(whitened) == decoded, "dewhitening vector failed");
+
+        require(lrfhss::crc32c(std::span<const std::uint8_t>(
+                    reinterpret_cast<const std::uint8_t*>("123456789"), 9)) == 0xE3069283U,
+                "CRC32C check vector failed");
+        const auto app = lrfhss::make_autotx_payload('B', 0x12345678U, 42U, 9876U);
+        const auto parsed = lrfhss::parse_autotx_payload(app);
+        require(parsed.valid, "autonomous payload round trip failed");
+        require(parsed.device_id == 'B' && parsed.session_id == 0x12345678U &&
+                    parsed.sequence == 42U && parsed.tx_tick_ms == 9876U,
+                "autonomous payload fields failed");
+        auto damaged = app;
+        damaged[20] ^= 0x01U;
+        require(!lrfhss::parse_autotx_payload(damaged).valid,
+                "autonomous payload corruption was not detected");
 
         std::vector<int> header_data;
         append(header_data, 32, 8);  // payload length

@@ -46,3 +46,34 @@ Both boards used 923.2 MHz, LR-FHSS BW 1574.2 kHz, CR 5/6, wide/FCC grid and the
 - Both board status reads ended with `last_operation=tx`, zero IRQ status and zero latched errors.
 
 Successful captures are `closed_loop_board_b.cf32` and `closed_loop_board_a.cf32` in the project directory.
+
+## Board B autonomous continuous-stream milestone
+
+Board B was flashed with `firmware/lr1121_autotx` while kept on its fixed
+path0 / 30 dB / RF A RX2 conducted path. Board A retained the protocol 2.0.0
+firmware as the rollback/control board.
+
+Firmware readback after reset showed autonomous operation without a host TX
+command: board B, session `0xDBFF0919`, monotonically increasing sequence,
+zero TX errors and LR1121 driver code 0.
+
+The continuous UHD implementation was then qualified with 3.0 s windows,
+1.5 s steps, channel 0, gain 0 dB and
+`type=b200,serial=8000304,num_recv_frames=256`.
+
+The final 60 s truth-counted trial is recorded in
+`validation/board-b-autotx-60s.json`:
+
+- board TX counter: 32 packets
+- receiver: 32 unique packets, sequences 211 through 242
+- packet error rate: 0/32 (0%)
+- application corruption: 0
+- UHD overflow / timeout: 0 / 0
+- dropped decode windows: 0
+- hop-sequence maximum residual across accepted packets: 38.1 to 99.2 Hz
+
+This is an engineering milestone, not the planned 10,000-packet statistical
+qualification. An earlier 60 s run with the UHD default receive-frame count
+lost 2/32 packets and reported two overflows; that failure is retained in the
+local `outputs/` data and is the reason the validated WSL2 command pins
+`num_recv_frames=256`.

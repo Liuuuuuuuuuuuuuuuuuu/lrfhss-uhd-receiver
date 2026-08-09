@@ -1,0 +1,44 @@
+# Autonomous transmitter firmware
+
+Target hardware is the two validated Semtech LR1121DVK1TCKS shields on
+NUCLEO-L476RG. Both boards use the same source and differ only by the compile
+definition `AUTOTX_BOARD_ID`.
+
+Dependencies are pinned to the versions used on the bench:
+
+- Arduino CLI 1.5.1
+- STM32 Arduino core 2.12.0
+- RadioLib 7.6.0
+
+Build both images:
+
+```bash
+bash scripts/build_autotx_firmware.sh
+```
+
+The script writes board-specific binaries under `build/firmware-A` and
+`build/firmware-B`. The conducted mapping is:
+
+- Board B `/dev/ttyACM0` -> path0 / 30 dB -> RF A/RX2, UHD channel 0
+- Board A `/dev/ttyACM1` -> path1 / 20+10 dB -> RF B/RX2, UHD channel 1
+
+The validated ST-Link identities are:
+
+- Board B: `066CFF3031454D3043073845`
+- Board A: `0670FF3234584D3043215150`
+
+USB enumeration can change after reconnect. To prevent writing the wrong
+board, the flash helper refuses to run unless exactly one ST-Link is attached
+to WSL2 and its hardware serial matches the requested identity. Temporarily
+detach the other board with `usbipd`, then run:
+
+```bash
+bash scripts/flash_autotx_firmware.sh B
+```
+
+Reattach the control board after flashing. The firmware starts transmitting
+three seconds after reset at 923.2 MHz and -9 dBm, so the 30 dB conducted
+attenuation must remain connected throughout upload/reboot.
+
+Serial is optional after boot. Commands `START`, `STOP`, `STATUS`, and `PING`
+are accepted at 115200 baud between transmissions.

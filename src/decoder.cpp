@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -243,6 +244,11 @@ std::vector<Hop> detect_hops(const std::vector<Sample>& iq, const Config& cfg) {
         hop.score_db = median(scores);
         const double coarse_duration = segments[h].size() * cfg.detector_step / cfg.sample_rate;
         hop.type = coarse_duration > cfg.header_classify_sec ? HopType::Header : HopType::Payload;
+        hop.observed_start_sec = std::max(
+            0.0, times[segments[h].front()] - nfft / (2.0 * cfg.sample_rate));
+        hop.observed_end_sec = std::min(
+            iq.size() / cfg.sample_rate,
+            times[segments[h].back()] + nfft / (2.0 * cfg.sample_rate));
 
         if (h == 0) {
             hop.start_sec = std::max(0.0, times[segments[h].front()] - nfft / (2.0 * cfg.sample_rate));
@@ -979,13 +985,49 @@ std::string hex_bytes(const std::vector<std::uint8_t>& bytes) {
 }
 
 DecodeResult decode(const std::vector<Sample>& iq, const Config& cfg) {
-    DecodeResult result;
-    result.hops = detect_hops(iq, cfg);
-    result.header = decode_header(iq, result.hops, cfg);
-    if (!result.header.crc_pass) throw std::runtime_error("Header CRC-8 failed");
-    result.payload = decode_payload(iq, result.hops, result.header, cfg);
-    result.hop_sequence = verify_hops(result.hops, result.header, cfg);
-    return result;
+    const auto detected = detect_hops(iq, cfg);
+
+    // A continuous window may contain the tail of one packet, one complete
+    // packet and the head of the next. Feeding every detected hop to one
+    // decoder can produce a valid payload while making hop-sequence metrics
+    // span packet boundaries. Split on real RF-silent gaps and try each burst
+    // independently. A normal in-packet carrier transition has essentially no
+    // blank time; autonomous firmware deliberately leaves a 500 ms gap.
+    std::vector<std::vector<Hop>> bursts(1);
+    bursts.back().push_back(detected.front());
+    for (std::size_t index = 1; index < detected.size(); ++index) {
+        const double blank = detected[index].observed_start_sec -
+                             detected[index - 1].observed_end_sec;
+        if (blank > cfg.packet_gap_sec) bursts.emplace_back();
+        bursts.back().push_back(detected[index]);
+    }
+
+    std::string last_error = "no complete LR-FHSS packet in window";
+    std::optional<DecodeResult> crc_failure;
+    for (const auto& burst : bursts) {
+        if (burst.size() < 3) continue;
+        try {
+            DecodeResult result;
+            result.hops = burst;
+            result.header = decode_header(iq, result.hops, cfg);
+            if (!result.header.crc_pass) {
+                last_error = "Header CRC-8 failed";
+                continue;
+            }
+            if (static_cast<int>(result.hops.size()) < result.header.expected_total_hops) {
+                last_error = "packet burst is truncated";
+                continue;
+            }
+            result.payload = decode_payload(iq, result.hops, result.header, cfg);
+            result.hop_sequence = verify_hops(result.hops, result.header, cfg);
+            if (result.payload.crc_pass && result.hop_sequence.pass) return result;
+            if (!crc_failure) crc_failure = result;
+        } catch (const std::exception& error) {
+            last_error = error.what();
+        }
+    }
+    if (crc_failure) return *crc_failure;
+    throw std::runtime_error(last_error);
 }
 
 } // namespace lrfhss

@@ -1,23 +1,45 @@
+#include "lrfhss/autotx_payload.hpp"
 #include "lrfhss/decoder.hpp"
 #ifdef LRFHSS_HAVE_UHD
 #include "lrfhss/uhd_source.hpp"
 #endif
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <csignal>
 #include <cstdlib>
+#include <deque>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
+
+std::atomic<bool> g_stop{false};
+
+void signal_handler(int) { g_stop.store(true); }
 
 struct Options {
     std::string file;
     std::string save;
+    std::string jsonl;
+    std::string failure_dir;
     bool uhd = false;
+    bool stream = false;
+    bool expect_autotx = false;
     std::string device = "type=b200";
     std::string antenna = "RX2";
     std::string images = "uhd_images";
@@ -25,18 +47,23 @@ struct Options {
     double frequency = 923.2e6;
     double gain = 30;
     double duration = 2.0;
+    double window_sec = 3.0;
+    double step_sec = 1.5;
+    double run_seconds = 0.0;
     int repeat = 1;
     std::size_t channel = 0;
+    std::size_t queue_depth = 3;
 };
 
 void usage(const char* executable) {
     std::cout
         << "LR-FHSS C++/UHD receiver\n\n"
         << "Offline: " << executable << " --file capture.cf32 [--freq 923.2e6] [--rate 2.5e6]\n"
-        << "B210:    " << executable << " --uhd [--device type=b200] [--channel 0] [--antenna RX2]\n"
-        << "          [--images uhd_images]\n"
-        << "          [--freq 923.2e6] [--rate 2.5e6] [--gain 30] [--duration 2] [--repeat 0]\n\n"
-        << "--repeat 0 keeps taking and decoding windows until Ctrl-C. --save writes the latest UHD window.\n";
+        << "Window:  " << executable << " --uhd [--channel 0] [--duration 2] [--repeat 0]\n"
+        << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
+        << "          [--window 3] [--step 1.5] [--run-seconds 60] [--jsonl events.jsonl]\n"
+        << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
+        << "Continuous mode keeps UHD streaming while a worker decodes overlapping windows.\n";
 }
 
 Options parse(int argc, char** argv) {
@@ -49,7 +76,11 @@ Options parse(int argc, char** argv) {
         const std::string arg = argv[i];
         if (arg == "--file") options.file = value(i);
         else if (arg == "--save") options.save = value(i);
+        else if (arg == "--jsonl") options.jsonl = value(i);
+        else if (arg == "--failure-dir") options.failure_dir = value(i);
         else if (arg == "--uhd") options.uhd = true;
+        else if (arg == "--stream") options.stream = true;
+        else if (arg == "--expect-autotx") options.expect_autotx = true;
         else if (arg == "--device") options.device = value(i);
         else if (arg == "--antenna") options.antenna = value(i);
         else if (arg == "--images") options.images = value(i);
@@ -58,13 +89,22 @@ Options parse(int argc, char** argv) {
         else if (arg == "--gain") options.gain = std::stod(value(i));
         else if (arg == "--channel") options.channel = static_cast<std::size_t>(std::stoul(value(i)));
         else if (arg == "--duration") options.duration = std::stod(value(i));
+        else if (arg == "--window") options.window_sec = std::stod(value(i));
+        else if (arg == "--step") options.step_sec = std::stod(value(i));
+        else if (arg == "--run-seconds") options.run_seconds = std::stod(value(i));
         else if (arg == "--repeat") options.repeat = std::stoi(value(i));
+        else if (arg == "--queue-depth") options.queue_depth = std::stoul(value(i));
         else if (arg == "--help" || arg == "-h") { usage(argv[0]); std::exit(0); }
         else throw std::runtime_error("unknown option: " + arg);
     }
     if (options.file.empty() == !options.uhd) {
         throw std::runtime_error("select exactly one input: --file or --uhd");
     }
+    if (options.stream && !options.uhd) throw std::runtime_error("--stream requires --uhd");
+    if (options.window_sec <= 0 || options.step_sec <= 0 || options.step_sec > options.window_sec) {
+        throw std::runtime_error("stream window/step must satisfy 0 < step <= window");
+    }
+    if (options.queue_depth == 0) throw std::runtime_error("--queue-depth must be positive");
     return options;
 }
 
@@ -91,18 +131,301 @@ void print_result(const lrfhss::DecodeResult& result) {
               << "Hop sequence       : " << (result.hop_sequence.pass ? "PASS" : "FAIL")
               << " (max residual " << std::fixed << std::setprecision(1)
               << result.hop_sequence.max_abs_residual_hz << " Hz)\n"
-              << "Whitened payload   : " << lrfhss::hex_bytes(payload.whitened_bytes) << '\n'
               << "Decoded payload    : " << lrfhss::hex_bytes(payload.bytes) << "\n\n";
 }
+
+#ifdef LRFHSS_HAVE_UHD
+
+struct WorkItem {
+    std::uint64_t start_sample = 0;
+    std::vector<lrfhss::Sample> samples;
+};
+
+struct SessionStats {
+    std::set<std::uint32_t> sequences;
+    std::uint32_t minimum = std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t maximum = 0;
+};
+
+class StreamVerifier {
+ public:
+    StreamVerifier(const Options& options, double rate)
+        : options_(options), rate_(rate) {
+        if (!options.jsonl.empty()) {
+            json_.open(options.jsonl, std::ios::out | std::ios::trunc);
+            if (!json_) throw std::runtime_error("cannot open JSONL output: " + options.jsonl);
+        }
+        if (!options.failure_dir.empty()) std::filesystem::create_directories(options.failure_dir);
+    }
+
+    void process(const WorkItem& item, const lrfhss::Config& config) {
+        ++decode_attempts_;
+        try {
+            const auto decoded = lrfhss::decode(item.samples, config);
+            if (!decoded.header.crc_pass || !decoded.payload.crc_pass ||
+                !decoded.hop_sequence.pass) {
+                ++phy_failures_;
+                return;
+            }
+            ++phy_valid_;
+            const auto app = lrfhss::parse_autotx_payload(decoded.payload.bytes);
+            if (!app.valid) {
+                ++application_failures_;
+                std::cout << "PHY PASS, application payload FAIL: " << app.error << '\n';
+                write_failure(item, "application");
+                return;
+            }
+
+            const auto session_key = std::make_pair(app.device_id, app.session_id);
+            auto& session = sessions_[session_key];
+            const bool inserted = session.sequences.insert(app.sequence).second;
+            if (inserted) {
+                ++unique_packets_;
+                session.minimum = std::min(session.minimum, app.sequence);
+                session.maximum = std::max(session.maximum, app.sequence);
+            } else {
+                ++duplicates_;
+            }
+            const double sample_time = static_cast<double>(item.start_sample) / rate_;
+            std::cout << "packet " << (inserted ? "UNIQUE" : "DUP")
+                      << " device=" << app.device_id
+                      << " session=0x" << std::hex << std::uppercase << app.session_id << std::dec
+                      << " seq=" << app.sequence
+                      << " tx_tick_ms=" << app.tx_tick_ms
+                      << " sample_time=" << std::fixed << std::setprecision(3) << sample_time << "s"
+                      << " hop_residual=" << std::setprecision(1)
+                      << decoded.hop_sequence.max_abs_residual_hz << "Hz\n";
+            if (json_) {
+                json_ << "{\"type\":\"packet\",\"unique\":" << (inserted ? "true" : "false")
+                      << ",\"channel\":" << options_.channel
+                      << ",\"window_start_sample\":" << item.start_sample
+                      << ",\"device\":\"" << app.device_id << "\""
+                      << ",\"session_id\":" << app.session_id
+                      << ",\"sequence\":" << app.sequence
+                      << ",\"tx_tick_ms\":" << app.tx_tick_ms
+                      << ",\"payload_crc16\":true,\"application_crc32c\":true"
+                      << ",\"hop_residual_hz\":" << decoded.hop_sequence.max_abs_residual_hz
+                      << "}\n" << std::flush;
+            }
+        } catch (const std::exception& error) {
+            ++decode_failures_;
+            const std::string message = error.what();
+            if (message.find("no LR-FHSS-like signal") == std::string::npos) {
+                std::cerr << "decode window at sample " << item.start_sample
+                          << " failed: " << message << '\n';
+                write_failure(item, "decode");
+            }
+        }
+    }
+
+    void add_dropped_window() { dropped_windows_.fetch_add(1, std::memory_order_relaxed); }
+
+    void summary(const lrfhss::UhdStreamStats& uhd, double elapsed) {
+        std::uint64_t missing_within_observed_ranges = 0;
+        for (const auto& [key, session] : sessions_) {
+            if (session.sequences.empty()) continue;
+            const auto range = static_cast<std::uint64_t>(session.maximum) - session.minimum + 1U;
+            const auto missing = range - session.sequences.size();
+            missing_within_observed_ranges += missing;
+            std::cout << "session device=" << key.first << " id=0x" << std::hex << std::uppercase
+                      << key.second << std::dec << " first=" << session.minimum
+                      << " last=" << session.maximum << " unique=" << session.sequences.size()
+                      << " missing_inside=" << missing << '\n';
+        }
+        const double gross_bps = elapsed > 0 ? unique_packets_ * 32.0 * 8.0 / elapsed : 0.0;
+        const double test_data_bps = elapsed > 0 ? unique_packets_ * 12.0 * 8.0 / elapsed : 0.0;
+        std::cout << "\n===== continuous summary =====\n"
+                  << "elapsed                 : " << std::fixed << std::setprecision(3) << elapsed << " s\n"
+                  << "received samples         : " << uhd.received_samples << '\n'
+                  << "UHD overflows/timeouts   : " << uhd.overflow_events << " / " << uhd.timeout_events << '\n'
+                  << "decode attempts/failures : " << decode_attempts_ << " / " << decode_failures_ << '\n'
+                  << "PHY valid                : " << phy_valid_ << '\n'
+                  << "PHY rejected             : " << phy_failures_ << '\n'
+                  << "application valid unique : " << unique_packets_ << '\n'
+                  << "duplicates               : " << duplicates_ << '\n'
+                  << "application failures     : " << application_failures_ << '\n'
+                  << "dropped decode windows   : " << dropped_windows_.load() << '\n'
+                  << "missing inside ranges    : " << missing_within_observed_ranges << '\n'
+                  << "gross app goodput        : " << std::setprecision(1) << gross_bps << " bit/s\n"
+                  << "deterministic data rate  : " << test_data_bps << " bit/s\n";
+        if (json_) {
+            json_ << "{\"type\":\"summary\",\"elapsed_sec\":" << elapsed
+                  << ",\"received_samples\":" << uhd.received_samples
+                  << ",\"uhd_overflows\":" << uhd.overflow_events
+                  << ",\"decode_attempts\":" << decode_attempts_
+                  << ",\"phy_valid\":" << phy_valid_
+                  << ",\"unique_packets\":" << unique_packets_
+                  << ",\"duplicates\":" << duplicates_
+                  << ",\"application_failures\":" << application_failures_
+                  << ",\"dropped_windows\":" << dropped_windows_.load()
+                  << ",\"missing_inside_ranges\":" << missing_within_observed_ranges
+                  << ",\"gross_app_goodput_bps\":" << gross_bps << "}\n";
+        }
+        if (options_.expect_autotx && unique_packets_ == 0) {
+            throw std::runtime_error("no valid autonomous payload was decoded");
+        }
+    }
+
+ private:
+    void write_failure(const WorkItem& item, const std::string& kind) {
+        if (options_.failure_dir.empty()) return;
+        const auto path = std::filesystem::path(options_.failure_dir) /
+            (kind + "_sample_" + std::to_string(item.start_sample) + ".cf32");
+        lrfhss::write_cf32_le(path.string(), item.samples);
+    }
+
+    const Options& options_;
+    double rate_;
+    std::ofstream json_;
+    std::map<std::pair<char, std::uint32_t>, SessionStats> sessions_;
+    std::uint64_t decode_attempts_ = 0;
+    std::uint64_t decode_failures_ = 0;
+    std::uint64_t phy_failures_ = 0;
+    std::uint64_t phy_valid_ = 0;
+    std::uint64_t application_failures_ = 0;
+    std::uint64_t unique_packets_ = 0;
+    std::uint64_t duplicates_ = 0;
+    std::atomic<std::uint64_t> dropped_windows_{0};
+};
+
+int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
+    lrfhss::UhdCaptureConfig capture;
+    capture.device_args = options.device;
+    capture.antenna = options.antenna;
+    capture.sample_rate = options.rate;
+    capture.center_frequency = options.frequency;
+    capture.gain_db = options.gain;
+    capture.channel = options.channel;
+    lrfhss::UhdRxStream stream(capture);
+
+    const auto rate = stream.actual_rate();
+    const auto window_samples = static_cast<std::uint64_t>(rate * options.window_sec);
+    const auto step_samples = static_cast<std::uint64_t>(rate * options.step_sec);
+    if (window_samples == 0 || step_samples == 0) throw std::runtime_error("invalid stream sample counts");
+
+    StreamVerifier verifier(options, rate);
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::deque<WorkItem> queue;
+    bool producer_done = false;
+    std::exception_ptr worker_error;
+
+    std::thread worker([&] {
+        try {
+            while (true) {
+                WorkItem item;
+                {
+                    std::unique_lock lock(mutex);
+                    ready.wait(lock, [&] { return producer_done || !queue.empty(); });
+                    if (queue.empty() && producer_done) break;
+                    item = std::move(queue.front());
+                    queue.pop_front();
+                }
+                verifier.process(item, decoder_config);
+            }
+        } catch (...) {
+            worker_error = std::current_exception();
+            g_stop.store(true);
+        }
+    });
+
+    std::vector<lrfhss::Sample> chunk(stream.max_samples());
+    std::vector<lrfhss::Sample> history;
+    history.reserve(static_cast<std::size_t>(window_samples + 2 * stream.max_samples()));
+    std::uint64_t history_start = 0;
+    std::uint64_t total_samples = 0;
+    std::uint64_t next_window_end = window_samples;
+    const auto started = std::chrono::steady_clock::now();
+
+    try {
+        while (!g_stop.load()) {
+            if (options.run_seconds > 0) {
+                const auto elapsed = std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - started).count();
+                if (elapsed >= options.run_seconds) break;
+            }
+            const auto count = stream.receive(chunk.data(), chunk.size(), 1.0);
+            if (count == 0) continue;
+            history.insert(history.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count));
+            total_samples += count;
+
+            while (total_samples >= next_window_end) {
+                const auto begin_sample = next_window_end - window_samples;
+                const auto offset = begin_sample - history_start;
+                WorkItem item;
+                item.start_sample = begin_sample;
+                item.samples.assign(history.begin() + static_cast<std::ptrdiff_t>(offset),
+                                    history.begin() + static_cast<std::ptrdiff_t>(offset + window_samples));
+                {
+                    std::lock_guard lock(mutex);
+                    if (queue.size() >= options.queue_depth) {
+                        verifier.add_dropped_window();
+                    } else {
+                        queue.push_back(std::move(item));
+                        ready.notify_one();
+                    }
+                }
+                next_window_end += step_samples;
+            }
+
+            const auto keep_from = next_window_end > window_samples ? next_window_end - window_samples : 0;
+            if (keep_from > history_start) {
+                const auto erase_count = std::min<std::uint64_t>(keep_from - history_start, history.size());
+                history.erase(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(erase_count));
+                history_start += erase_count;
+            }
+        }
+    } catch (...) {
+        stream.stop();
+        {
+            std::lock_guard lock(mutex);
+            producer_done = true;
+        }
+        ready.notify_all();
+        worker.join();
+        throw;
+    }
+
+    stream.stop();
+    {
+        std::lock_guard lock(mutex);
+        producer_done = true;
+    }
+    ready.notify_all();
+    worker.join();
+    if (worker_error) std::rethrow_exception(worker_error);
+    const auto elapsed = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - started).count();
+    verifier.summary(stream.stats(), elapsed);
+    return 0;
+}
+
+#endif
 
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         const auto options = parse(argc, argv);
+        std::signal(SIGINT, signal_handler);
+        std::signal(SIGTERM, signal_handler);
+        if (!options.images.empty() && std::filesystem::is_directory(options.images)) {
+            const auto absolute = std::filesystem::absolute(options.images).string();
+            ::setenv("UHD_IMAGES_DIR", absolute.c_str(), 0);
+        }
+
         lrfhss::Config config;
         config.sample_rate = options.rate;
         config.center_frequency = options.frequency;
+
+        if (options.stream) {
+#ifdef LRFHSS_HAVE_UHD
+            return run_stream(options, config);
+#else
+            throw std::runtime_error("this build does not include UHD support");
+#endif
+        }
+
         int iteration = 0;
         do {
             ++iteration;
@@ -111,10 +434,6 @@ int main(int argc, char** argv) {
                 samples = lrfhss::read_cf32_le(options.file);
             } else {
 #ifdef LRFHSS_HAVE_UHD
-                if (!options.images.empty() && std::filesystem::is_directory(options.images)) {
-                    const auto absolute = std::filesystem::absolute(options.images).string();
-                    ::setenv("UHD_IMAGES_DIR", absolute.c_str(), 0);
-                }
                 lrfhss::UhdCaptureConfig capture;
                 capture.device_args = options.device;
                 capture.antenna = options.antenna;
@@ -132,13 +451,18 @@ int main(int argc, char** argv) {
             std::cerr << "processing " << samples.size() << " complex samples\n";
             if (!options.save.empty()) lrfhss::write_cf32_le(options.save, samples);
             try {
-                print_result(lrfhss::decode(samples, config));
+                const auto result = lrfhss::decode(samples, config);
+                print_result(result);
+                if (options.expect_autotx) {
+                    const auto app = lrfhss::parse_autotx_payload(result.payload.bytes);
+                    if (!app.valid) throw std::runtime_error("application payload failed: " + app.error);
+                }
             } catch (const std::exception& error) {
                 std::cerr << "window " << iteration << " did not decode: " << error.what() << '\n';
                 if (!options.uhd || options.repeat == 1) throw;
             }
             if (!options.uhd) break;
-        } while (options.repeat == 0 || iteration < options.repeat);
+        } while (!g_stop.load() && (options.repeat == 0 || iteration < options.repeat));
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "error: " << error.what() << '\n';
