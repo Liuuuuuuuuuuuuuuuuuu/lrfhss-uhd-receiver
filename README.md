@@ -611,7 +611,8 @@ Board B 只接電源、不連 serial data 也會在上電 3 秒後自行發送�
 python3 scripts/run_autotx_trial.py \
   --port /dev/ttyACM0 --board B --channel 0 \
   --packets 10000 --gain 0 \
-  --packetizer-end-silence-ms 200
+  --packetizer-end-silence-ms 200 \
+  --num-recv-frames 256
 ~~~
 
 需要脫離目前 terminal：
