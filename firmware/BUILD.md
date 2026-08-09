@@ -16,13 +16,15 @@ Build both images:
 bash scripts/build_autotx_firmware.sh
 bash scripts/build_autotx_firmware.sh random
 bash scripts/build_autotx_firmware.sh random-250
+bash scripts/build_autotx_firmware.sh random-150
 ```
 
 The script writes board-specific binaries under `build/firmware-A` and
 `build/firmware-B` for the fixed 500 ms / hop `0x13A` baseline, and under
 `build/firmware-random-A` / `build/firmware-random-B` for per-packet random
-hop IDs and 300–900 ms random gaps. The `random-250`, `random-220` and
-`random-180` profiles are controlled packetizer-boundary sweeps. Build tags include `_dirty` when the source
+hop IDs and 300–900 ms random gaps. The `random-250`, `random-220`,
+`random-180` and `random-150` profiles are controlled packetizer-boundary
+sweeps. Build tags include `_dirty` when the source
 tree has uncommitted changes. The conducted mapping is:
 
 - Board B `/dev/ttyACM0` -> path0 / 30 dB -> RF A/RX2, UHD channel 0

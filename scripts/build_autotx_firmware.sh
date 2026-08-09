@@ -31,8 +31,12 @@ case "$profile" in
     profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=180UL -DAUTOTX_GAP_MAX_MS=350UL'
     output_prefix='firmware-random-180'
     ;;
+  random-150)
+    profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=150UL -DAUTOTX_GAP_MAX_MS=300UL'
+    output_prefix='firmware-random-150'
+    ;;
   *)
-    echo "usage: $0 [fixed|random|random-250|random-220|random-180]" >&2
+    echo "usage: $0 [fixed|random|random-250|random-220|random-180|random-150]" >&2
     exit 2
     ;;
 esac
