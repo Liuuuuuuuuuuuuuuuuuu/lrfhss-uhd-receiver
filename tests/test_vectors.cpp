@@ -1,10 +1,14 @@
 #include "lrfhss/decoder.hpp"
 #include "lrfhss/autotx_payload.hpp"
+#include "lrfhss/burst_assembler.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -43,6 +47,43 @@ int main() {
         damaged[20] ^= 0x01U;
         require(!lrfhss::parse_autotx_payload(damaged).valid,
                 "autonomous payload corruption was not detected");
+
+        lrfhss::BurstAssemblerConfig burst_config;
+        burst_config.sample_rate = 10'000;
+        burst_config.detector_nfft = 256;
+        burst_config.detector_step = 64;
+        burst_config.detector_score_db = 20;
+        burst_config.end_silence_sec = 0.10;
+        burst_config.pre_guard_sec = 0.030;
+        burst_config.post_guard_sec = 0.030;
+        burst_config.minimum_burst_sec = 0.30;
+        lrfhss::SpectralBurstAssembler assembler(burst_config);
+        std::vector<lrfhss::Sample> synthetic(18'000);
+        constexpr double pi = 3.14159265358979323846;
+        for (const auto bounds : {std::pair{2'000, 7'000}, std::pair{10'000, 15'000}}) {
+            for (int index = bounds.first; index < bounds.second; ++index) {
+                const double phase = 2.0 * pi * 1'000.0 * index / burst_config.sample_rate;
+                synthetic[static_cast<std::size_t>(index)] = {
+                    static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
+            }
+        }
+        std::vector<lrfhss::SampleBurst> bursts;
+        for (std::size_t first = 0; first < synthetic.size(); first += 137) {
+            const auto count = std::min<std::size_t>(137, synthetic.size() - first);
+            auto ready = assembler.push(std::span<const lrfhss::Sample>(synthetic.data() + first, count));
+            bursts.insert(bursts.end(), std::make_move_iterator(ready.begin()),
+                          std::make_move_iterator(ready.end()));
+        }
+        auto flushed = assembler.flush();
+        bursts.insert(bursts.end(), std::make_move_iterator(flushed.begin()),
+                      std::make_move_iterator(flushed.end()));
+        require(bursts.size() == 2, "spectral burst assembler did not emit two bursts");
+        require(bursts[0].start_sample <= 2'000 &&
+                    bursts[0].start_sample + bursts[0].samples.size() >= 7'000,
+                "first spectral burst guard coverage failed");
+        require(bursts[1].start_sample <= 10'000 &&
+                    bursts[1].start_sample + bursts[1].samples.size() >= 15'000,
+                "second spectral burst guard coverage failed");
 
         std::vector<int> header_data;
         append(header_data, 32, 8);  // payload length

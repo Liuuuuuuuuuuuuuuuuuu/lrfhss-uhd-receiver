@@ -1,4 +1,5 @@
 #include "lrfhss/autotx_payload.hpp"
+#include "lrfhss/burst_assembler.hpp"
 #include "lrfhss/decoder.hpp"
 #ifdef LRFHSS_HAVE_UHD
 #include "lrfhss/uhd_source.hpp"
@@ -39,6 +40,7 @@ struct Options {
     std::string failure_dir;
     bool uhd = false;
     bool stream = false;
+    bool fixed_windows = false;
     bool expect_autotx = false;
     std::string device = "type=b200";
     std::string antenna = "RX2";
@@ -61,9 +63,10 @@ void usage(const char* executable) {
         << "Offline: " << executable << " --file capture.cf32 [--freq 923.2e6] [--rate 2.5e6]\n"
         << "Window:  " << executable << " --uhd [--channel 0] [--duration 2] [--repeat 0]\n"
         << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
-        << "          [--window 3] [--step 1.5] [--run-seconds 60] [--jsonl events.jsonl]\n"
+        << "          [--run-seconds 60] [--jsonl events.jsonl]\n"
+        << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
-        << "Continuous mode keeps UHD streaming while a worker decodes overlapping windows.\n";
+        << "Continuous mode packetizes RF bursts by default; --fixed-windows keeps the legacy slicer.\n";
 }
 
 Options parse(int argc, char** argv) {
@@ -80,6 +83,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--failure-dir") options.failure_dir = value(i);
         else if (arg == "--uhd") options.uhd = true;
         else if (arg == "--stream") options.stream = true;
+        else if (arg == "--fixed-windows") options.fixed_windows = true;
         else if (arg == "--expect-autotx") options.expect_autotx = true;
         else if (arg == "--device") options.device = value(i);
         else if (arg == "--antenna") options.antenna = value(i);
@@ -310,6 +314,16 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
     bool producer_done = false;
     std::exception_ptr worker_error;
 
+    auto enqueue = [&](WorkItem item) {
+        std::lock_guard lock(mutex);
+        if (queue.size() >= options.queue_depth) {
+            verifier.add_dropped_window();
+        } else {
+            queue.push_back(std::move(item));
+            ready.notify_one();
+        }
+    };
+
     std::thread worker([&] {
         try {
             while (true) {
@@ -331,10 +345,25 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
 
     std::vector<lrfhss::Sample> chunk(stream.max_samples());
     std::vector<lrfhss::Sample> history;
-    history.reserve(static_cast<std::size_t>(window_samples + 2 * stream.max_samples()));
+    if (options.fixed_windows) {
+        history.reserve(static_cast<std::size_t>(window_samples + 2 * stream.max_samples()));
+    }
     std::uint64_t history_start = 0;
     std::uint64_t total_samples = 0;
     std::uint64_t next_window_end = window_samples;
+    std::optional<lrfhss::SpectralBurstAssembler> assembler;
+    if (!options.fixed_windows) {
+        lrfhss::BurstAssemblerConfig packetizer;
+        packetizer.sample_rate = rate;
+        packetizer.detector_nfft = decoder_config.detector_nfft;
+        packetizer.detector_step = decoder_config.detector_step;
+        packetizer.detector_score_db = decoder_config.detector_score_db;
+        assembler.emplace(packetizer);
+        std::cerr << "UHD packetizer: spectral bursts, pre/post guard=60 ms, end silence=200 ms\n";
+    } else {
+        std::cerr << "UHD packetizer: fixed windows " << options.window_sec
+                  << " s / step " << options.step_sec << " s\n";
+    }
     const auto started = std::chrono::steady_clock::now();
 
     try {
@@ -346,33 +375,38 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
             }
             const auto count = stream.receive(chunk.data(), chunk.size(), 1.0);
             if (count == 0) continue;
-            history.insert(history.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count));
-            total_samples += count;
-
-            while (total_samples >= next_window_end) {
-                const auto begin_sample = next_window_end - window_samples;
-                const auto offset = begin_sample - history_start;
-                WorkItem item;
-                item.start_sample = begin_sample;
-                item.samples.assign(history.begin() + static_cast<std::ptrdiff_t>(offset),
-                                    history.begin() + static_cast<std::ptrdiff_t>(offset + window_samples));
-                {
-                    std::lock_guard lock(mutex);
-                    if (queue.size() >= options.queue_depth) {
-                        verifier.add_dropped_window();
-                    } else {
-                        queue.push_back(std::move(item));
-                        ready.notify_one();
-                    }
+            if (!options.fixed_windows) {
+                auto bursts = assembler->push(
+                    std::span<const lrfhss::Sample>(chunk.data(), count));
+                for (auto& burst : bursts) {
+                    enqueue(WorkItem{burst.start_sample, std::move(burst.samples)});
                 }
-                next_window_end += step_samples;
-            }
+            } else {
+                history.insert(history.end(), chunk.begin(),
+                               chunk.begin() + static_cast<std::ptrdiff_t>(count));
+                total_samples += count;
+                while (total_samples >= next_window_end) {
+                    const auto begin_sample = next_window_end - window_samples;
+                    const auto offset = begin_sample - history_start;
+                    WorkItem item;
+                    item.start_sample = begin_sample;
+                    item.samples.assign(
+                        history.begin() + static_cast<std::ptrdiff_t>(offset),
+                        history.begin() + static_cast<std::ptrdiff_t>(offset + window_samples));
+                    enqueue(std::move(item));
+                    next_window_end += step_samples;
+                }
 
-            const auto keep_from = next_window_end > window_samples ? next_window_end - window_samples : 0;
-            if (keep_from > history_start) {
-                const auto erase_count = std::min<std::uint64_t>(keep_from - history_start, history.size());
-                history.erase(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(erase_count));
-                history_start += erase_count;
+                const auto keep_from = next_window_end > window_samples
+                                           ? next_window_end - window_samples
+                                           : 0;
+                if (keep_from > history_start) {
+                    const auto erase_count = std::min<std::uint64_t>(
+                        keep_from - history_start, history.size());
+                    history.erase(history.begin(),
+                                  history.begin() + static_cast<std::ptrdiff_t>(erase_count));
+                    history_start += erase_count;
+                }
             }
         }
     } catch (...) {
@@ -387,6 +421,11 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
     }
 
     stream.stop();
+    if (assembler) {
+        for (auto& burst : assembler->flush()) {
+            enqueue(WorkItem{burst.start_sample, std::move(burst.samples)});
+        }
+    }
     {
         std::lock_guard lock(mutex);
         producer_done = true;

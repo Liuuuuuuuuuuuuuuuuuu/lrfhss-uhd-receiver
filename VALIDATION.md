@@ -84,3 +84,32 @@ and received all 105 unique sequences with zero application failures, UHD
 overflows, timeouts or decode-queue drops. The controller was then changed to
 poll inside the 500 ms gap near its target; a 3-packet boundary test stopped at
 exactly 3/3. The soak record is `validation/board-b-autotx-105-packet.json`.
+
+## Dynamic spectral packetizer
+
+A longer fixed-window qualification exposed a receiver-side boundary defect:
+five non-tail sequence gaps in the first 962 transmissions all aligned with
+`packet burst is truncated`. UHD overflow, board TX errors and application
+corruption remained zero. The run was stopped at 963 transmissions rather
+than allowing a known slicer defect to contaminate a 10,000-packet result.
+
+The realtime path now detects narrowband spectral activity continuously,
+retains 60 ms before burst onset, closes a packet after 200 ms of RF silence,
+and retains 60 ms after the last active FFT frame. Fixed 3.0/1.5 s slicing is
+no longer the default, but remains available through `--fixed-windows`.
+
+The conducted phase-coverage regression is recorded in
+`validation/board-b-packetizer-150.json`:
+
+- board TX counter: exactly 150 packets
+- receiver: exactly 150 decode attempts and 150 unique packets
+- sequences: 1317 through 1466, no gaps
+- packet error rate: 0/150 (0%)
+- decode failures / PHY rejects / duplicates: 0 / 0 / 0
+- application corruption: 0
+- UHD overflow / timeout: 0 / 0
+- decode queue drops: 0
+
+This regression exceeds one complete relative phase cycle of the former
+1.5-second slicer and directly exercises the boundary condition that caused
+the partial qualification failure.

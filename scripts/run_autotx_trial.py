@@ -100,7 +100,6 @@ def main() -> int:
             "--images", str(project / "uhd_images"),
             "--channel", str(args.channel), "--antenna", "RX2",
             "--freq", "923.2e6", "--rate", "2.5e6", "--gain", str(args.gain),
-            "--window", "3", "--step", "1.5",
             "--jsonl", str(events_path),
         ]
         process = subprocess.Popen(

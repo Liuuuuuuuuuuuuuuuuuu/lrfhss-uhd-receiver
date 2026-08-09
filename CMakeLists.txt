@@ -13,6 +13,7 @@ pkg_check_modules(FFTW3F REQUIRED IMPORTED_TARGET fftw3f)
 
 add_library(lrfhss_decoder
     src/autotx_payload.cpp
+    src/burst_assembler.cpp
     src/decoder.cpp
 )
 target_include_directories(lrfhss_decoder PUBLIC include)

@@ -92,17 +92,24 @@ uhd_images_downloader \
   --channel 0 --gain 25 --duration 2 --repeat 0
 ```
 
-不中斷 UHD 串流、重疊視窗解碼與 autonomous payload 即時驗證：
+不中斷 UHD 串流、動態 RF burst 組包與 autonomous payload 即時驗證：
 
 ```bash
 ./build/lrfhss_rx --uhd --stream --expect-autotx \
   --device 'type=b200,serial=8000304,num_recv_frames=256' \
   --channel 0 --antenna RX2 --freq 923.2e6 --rate 2.5e6 --gain 0 \
-  --window 3 --step 1.5 --run-seconds 60 \
+  --run-seconds 60 \
   --jsonl outputs/autotx/events.jsonl
 ```
 
-UHD 在 decoder worker 執行時仍持續接收。相鄰封包會先依 RF 靜默間隔分群，重疊視窗造成的重複結果則以 `(device, session, sequence)` 去重。`num_recv_frames=256` 是目前 WSL2/B210 長時間試驗避免 USB receive overflow 的必要 bench 設定。
+UHD 在 decoder worker 執行時仍持續接收。頻譜 detector 找到 burst 後保留 60 ms 前置 guard；連續 200 ms 靜默後封包結束，再保留 60 ms 後置 guard 並只建立一個 decode job。這避免固定視窗切斷封包，也消除重複解碼。`num_recv_frames=256` 是目前 WSL2/B210 長時間試驗避免 USB receive overflow 的必要 bench 設定。
+
+舊的固定視窗 packetizer 保留供失敗重現與回歸：
+
+```bash
+./build/lrfhss_rx --uhd --stream --expect-autotx --fixed-windows \
+  --window 3.5 --step 1.5 [其他 UHD 參數]
+```
 
 B210 input 對應為 `--channel 0 --antenna RX2` 使用 RF A/RX2，`--channel 1 --antenna RX2` 使用 RF B/RX2。
 
@@ -127,7 +134,7 @@ B210 input 對應為 `--channel 0 --antenna RX2` 使用 RF A/RX2，`--channel 1 
 
 腳本會先核對 board ID 與 `lrfhss_tx` capability，再 commit LR-FHSS configuration；只有在 UHD 回報開始取樣後才送一次 `TX`。預設 TX power 是 -9 dBm，經 30 dB 衰減後約 -39 dBm 到達 B210。
 
-舊的 `--repeat` 模式仍是「擷取、解碼、再擷取」並保留作回歸測試；需要 realtime 時使用 `--stream`。
+舊的 `--repeat` 模式仍是「擷取、解碼、再擷取」並保留作回歸測試；需要 realtime 時使用預設的 `--stream` 動態 packetizer。
 
 ## 5. 上電自主 LR1121 發射
 
