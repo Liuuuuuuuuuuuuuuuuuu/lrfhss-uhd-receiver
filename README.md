@@ -639,6 +639,8 @@ trial controller 的時序是：
 ## 7. 已完成的驗證
 
 詳細紀錄在 <code>VALIDATION.md</code> 與 <code>validation/</code>。
+後續的 conducted、Doppler、OTA 與 multi-user promotion gates 定義在
+<code>EXPERIMENT_PLAN.md</code>。
 
 目前重要結果：
 

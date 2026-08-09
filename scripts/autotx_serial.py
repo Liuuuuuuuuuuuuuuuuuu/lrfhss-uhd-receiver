@@ -2,9 +2,28 @@
 """Send a diagnostic/control command to autonomous LR1121 firmware."""
 
 import argparse
+import os
+from pathlib import Path
 import time
 
 import serial
+
+
+def active_qualification(project: Path) -> tuple[int, str] | None:
+    pid_file = project / "outputs/qualification/active.pid"
+    if not pid_file.exists():
+        return None
+    try:
+        pid = int(pid_file.read_text(encoding="ascii").strip())
+        os.kill(pid, 0)
+        command = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(
+            errors="replace"
+        )
+    except (OSError, ValueError):
+        return None
+    if "scripts/run_autotx_trial.py" not in command:
+        return None
+    return pid, command.strip()
 
 
 def main() -> int:
@@ -12,7 +31,22 @@ def main() -> int:
     parser.add_argument("ports", nargs="+")
     parser.add_argument("--command", default="STATUS")
     parser.add_argument("--timeout", type=float, default=5.0)
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="allow START/STOP while a bounded qualification controller is active",
+    )
     args = parser.parse_args()
+
+    command_name = args.command.strip().split(maxsplit=1)[0].upper()
+    active = active_qualification(Path(__file__).resolve().parents[1])
+    if command_name in {"START", "STOP"} and active and not args.force:
+        pid, command = active
+        print(
+            f"refusing {command_name}: qualification PID {pid} is active ({command}); "
+            "use --force only for an intentional intervention"
+        )
+        return 2
 
     failed = False
     for port in args.ports:

@@ -17,13 +17,16 @@ bash scripts/build_autotx_firmware.sh
 bash scripts/build_autotx_firmware.sh random
 bash scripts/build_autotx_firmware.sh random-250
 bash scripts/build_autotx_firmware.sh random-150
+bash scripts/build_autotx_firmware.sh random-120
+bash scripts/build_autotx_firmware.sh random-90
+bash scripts/build_autotx_firmware.sh random-60
 ```
 
 The script writes board-specific binaries under `build/firmware-A` and
 `build/firmware-B` for the fixed 500 ms / hop `0x13A` baseline, and under
 `build/firmware-random-A` / `build/firmware-random-B` for per-packet random
 hop IDs and 300–900 ms random gaps. The `random-250`, `random-220`,
-`random-180` and `random-150` profiles are controlled packetizer-boundary
+`random-180`, `random-150`, `random-120`, `random-90` and `random-60` profiles are controlled packetizer-boundary
 sweeps. Build tags include `_dirty` when the source
 tree has uncommitted changes. The conducted mapping is:
 
@@ -53,3 +56,9 @@ attenuation must remain connected throughout upload/reboot.
 
 Serial is optional after boot. Commands `START`, `STOP`, `STATUS`, and `PING`
 are accepted at 115200 baud between transmissions.
+
+The diagnostic helper refuses a manual `START` or `STOP` while the PID recorded
+for a bounded qualification is active. This prevents an operator command from
+silently contaminating a packet-counted run. Use `--force` only for an
+intentional intervention; the intervention and pause must then be recorded with
+the experiment.
