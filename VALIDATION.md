@@ -1,0 +1,48 @@
+# Validation record
+
+Validated in Ubuntu WSL2 with GCC 15.2, CMake 4.2, FFTW 3.3.10 and UHD 4.9.0.1.
+
+## Decoder regression
+
+`g20.fh200.ch0` at 2.5 MS/s and center frequency 923.2 MHz:
+
+- 10 hops detected
+- Header CRC-8: PASS, received/calculated `0xAF`
+- sync errors: 0/32
+- payload: 32 bytes, CR 5/6, BW code 9, sequence ID `0x13A`
+- Payload CRC-16: PASS, received/calculated `0x5094`
+- hop sequence: PASS, maximum residual 76.3 Hz
+- decoded bytes exactly match the MATLAB result
+
+`g20.fh201.ch1` also passes Header CRC, Payload CRC (`0x0889`) and hop-sequence verification (maximum residual 38.1 Hz).
+
+The companion channels `g20.fh200.ch1` and `g20.fh201.ch0` contain no signal above the configured detector threshold and correctly return `no LR-FHSS-like signal detected`.
+
+## UHD/B210 smoke test
+
+- Device: B210, serial `8000304`
+- link: USB 3.0
+- firmware/FPGA: 8.0 / 16.0
+- register loopback: PASS
+- live capture: 5,000,000 complex samples at 2.5 MS/s, 923.2 MHz, RX2, 25 dB
+- UHD overflow: none reported
+- RF result: no LR-FHSS signal was present in the two-second test window
+
+The receiver hardware and C++ capture path were operational in this smoke test; the conducted LR1121 loop closure was then completed as recorded below.
+
+## Two-board conducted closed loop
+
+The final conducted setup was validated with 30 dB attenuation on both paths:
+
+| LR1121 | Serial port | RF path | B210 input | TX power | Result |
+|---|---|---|---|---:|---|
+| Board B | `/dev/ttyACM0` | fixed path0 / 30 dB | RF A/RX2, channel 0 | -9 dBm | full decode PASS |
+| Board A | `/dev/ttyACM1` | fixed path1 / 20+10 dB | RF B/RX2, channel 1 | -9 dBm | full decode PASS |
+
+Both boards used 923.2 MHz, LR-FHSS BW 1574.2 kHz, CR 5/6, wide/FCC grid and the same known 32-byte payload. B210 RX gain was 0 dB.
+
+- Board B: Header CRC `0xAF` PASS, Payload CRC `0x5094` PASS, sync 0/32 errors, hop-sequence maximum residual 53.4 Hz.
+- Board A: Header CRC `0xAF` PASS, Payload CRC `0x5094` PASS, sync 0/32 errors, hop-sequence maximum residual 45.8 Hz.
+- Both board status reads ended with `last_operation=tx`, zero IRQ status and zero latched errors.
+
+Successful captures are `closed_loop_board_b.cf32` and `closed_loop_board_a.cf32` in the project directory.
