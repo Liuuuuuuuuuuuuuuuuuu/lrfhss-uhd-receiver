@@ -672,6 +672,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - low-gap promotion：120–240/90 ms、90–180/60 ms、60–150/35 ms 三個短 gate 均為 200/200。A3 第一個 1,000 包長測因兩次 UHD overflow 集中遺失 5 包；同條件 256-frame replicate 與 512-frame A/B 均為 1000/1000、全錯誤計數為 0。負面結果、失敗 IQ 分類與吞吐比較完整保留於 <code>validation/board-b-low-gap-campaign.json</code>；後續長測預設 512 receive frames。
 - A3 10,000 包 qualification：10,000 TX、10,000 decode jobs、9,998 primary valid、2 payload-CRC rejects，as-run PER 0.02%；TX/UHD/queue/application errors 全為 0，384 個合法 hop IDs 全部被覆蓋。兩份 reject IQ 均保留，定位為單一 payload fragment 的局部 timing 誤選；有界 CRC-aided list decoder 離線精確恢復 2/2。原始線上結果仍報告為 9,998/10,000，不以離線結果回填；完整 hashes、byte 差異與方法限制在 <code>validation/board-b-a3-qualification-10000.json</code>。
 - 修正後 A3 live regression：1,000 TX / 1,000 unique valid，所有 system/application error 為 0；其中 sequence 13798 在線上實際啟用 CRC-aided timing recovery（fragment 3，+8 → 0），之後通過 PHY CRC、hop check 與獨立 CRC32C/PRBS。0/1,000 的 exact one-sided 95% upper bound 為 0.2991%，因此記為「未觀測到 loss」，不宣稱真實 PER 等於 0。
+- manifest v2 provenance smoke：一輪 100/100 正確標出刻意存在的 dirty tree，修正 ignore 規則後另一輪 20/20 正確標為 clean，兩者都記錄 commit、binary SHA、firmware build、完整 command 與 list size；它們只驗證證據管線，不併入主要 PER。
 
 Unit tests 覆蓋：
 

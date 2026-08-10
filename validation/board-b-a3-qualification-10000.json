@@ -152,6 +152,34 @@
       {"path": "outputs/qualification/board-b-20260810T033326Z.log", "sha256": "7084efa151b454f1bd5c30b52fb09056193377c01fce94886280a9aa405af326"}
     ]
   },
+  "manifest_v2_evidence_pipeline_smoke": {
+    "purpose": "Verify that future bounded runs automatically distinguish dirty diagnostic executions from clean publication candidates. These packets are not pooled into the main PER result.",
+    "dirty_detection": {
+      "timestamp_utc": "2026-08-10T04:02:54Z",
+      "sequence_range": [14205, 14304],
+      "transmitted_packets": 100,
+      "received_unique_packets": 100,
+      "receiver_source_commit": "2d96fa26ff33603bbd78e4c11aa5fcd2d288ab5b",
+      "receiver_source_dirty": true,
+      "receiver_binary_sha256": "a6e93477048129bbb3e14379c558f0c41898762a543f5572806d3b69f6897a54",
+      "manifest_sha256": "9487c25c809f02d9c9f1f5164bb1dacc8d73b9a719c058717bb20ef04b8645f7",
+      "reason_dirty": "generated scripts/__pycache__ was intentionally visible to Git at trial start",
+      "system_errors": 0
+    },
+    "clean_confirmation": {
+      "timestamp_utc": "2026-08-10T04:05:52Z",
+      "sequence_range": [14305, 14324],
+      "transmitted_packets": 20,
+      "received_unique_packets": 20,
+      "receiver_source_commit": "ee5f3deab24f6d0351cdcf97a116e1c95e75c23c",
+      "receiver_source_dirty": false,
+      "receiver_binary_sha256": "a6e93477048129bbb3e14379c558f0c41898762a543f5572806d3b69f6897a54",
+      "manifest_sha256": "3a19dc15a07c2dd69b7a6fadd6598262ba0aec657031653b63a46c71a1e57131",
+      "payload_timing_list_size": 3,
+      "system_errors": 0
+    },
+    "result": "manifest v2 provenance fields and dirty/clean discrimination verified"
+  },
   "source_artifacts": [
     {
       "path": "outputs/qualification/board-b-20260809T230210Z.manifest.json",

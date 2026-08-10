@@ -403,3 +403,15 @@ a zero-error binomial sample is 0.2991%, so this run is evidence of no detected
 regression, not proof that the true error probability is zero. Together with
 the retained-IQ 2/2 replay, it verifies both normal and recovery paths while
 keeping the original 10,000-packet as-run result unchanged.
+
+### Manifest-v2 evidence-pipeline smoke checks
+
+Two short runs verified provenance capture rather than decoder performance. A
+100-packet diagnostic was started while a generated `scripts/__pycache__` was
+visible to Git. It passed 100/100 and manifest v2 correctly recorded source
+commit `2d96fa2`, `receiver_source_dirty=true`, the receiver-binary SHA-256,
+firmware build, complete command and timing-list size. After generated Python
+bytecode was ignored and committed, a 20-packet run passed 20/20 and recorded
+commit `ee5f3de` with `receiver_source_dirty=false`; all system counters were
+zero in both runs. Their manifest hashes are in the curated JSON. These are
+evidence-pipeline smoke checks and are not pooled into the reported PER sample.
