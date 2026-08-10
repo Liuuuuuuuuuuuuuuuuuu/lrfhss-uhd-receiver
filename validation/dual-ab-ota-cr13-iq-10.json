@@ -1,0 +1,92 @@
+{
+  "schema": "lrfhss-dual-ab-ota-cr13-iq-retention-v1",
+  "date_utc": "2026-08-10T06:49:43Z",
+  "objective": "Retain complete single-input IQ for later separation and decoding of two simultaneously started LR-FHSS transmitters",
+  "geometry": {
+    "nodes": ["Board A", "Board B", "B210 RF A/RX2"],
+    "shape": "equilateral triangle",
+    "pairwise_distance_m": 0.15,
+    "transmit_antennas": "two matching antennas; model and gain not recorded",
+    "receive_antenna": "model and gain not recorded"
+  },
+  "transmitter_profile": {
+    "boards": ["A", "B"],
+    "firmware_build": "891f3e3_rp002_cr13",
+    "frequency_hz": 923200000,
+    "tx_power_dbm": -9,
+    "sync_word": "0x2C0F7995",
+    "coding_rate": "1/3",
+    "coding_rate_code": 3,
+    "header_repetitions": 3,
+    "bandwidth_code": 8,
+    "occupied_hopping_bandwidth_hz": 1523400,
+    "grid": "FCC / 25.390625 kHz",
+    "random_hop_id_per_packet": true,
+    "random_gap_ms": [300, 900],
+    "board_a_firmware_sha256": "01c00dc6908535cff0542271de62d6ddb8c88ecee6b070bd0fb6559e82ec1cf4",
+    "board_b_firmware_sha256": "c83840f0010ecfd7223cf3b53ea17ce10d8350020cc8d6f955ea6062bbcace33"
+  },
+  "receiver": {
+    "device": "USRP B210 serial 8000304",
+    "input": "RF A/RX2",
+    "uhd_channel": 0,
+    "center_frequency_hz": 923200000,
+    "sample_rate_hz": 2500000,
+    "rx_gain_db": 0,
+    "uhd_num_recv_frames": 512,
+    "format": "little-endian complex float32, interleaved IQ"
+  },
+  "synchronization": {
+    "method": "two serial worker threads released by one software barrier after receiver pre-roll",
+    "board_a_start_command_unix_ns": 1786344587403841830,
+    "board_b_start_command_unix_ns": 1786344587403905297,
+    "start_command_skew_us": 63.467,
+    "limitation": "software command skew is not a calibrated RF emission-time skew"
+  },
+  "board_truth": {
+    "A": {
+      "session_id_hex": "0x0F6D0E21",
+      "sequence_range": [0, 9],
+      "transmitted_packets": 10,
+      "tx_errors": 0,
+      "last_hop": 247,
+      "next_gap_ms": 707
+    },
+    "B": {
+      "session_id_hex": "0xB6051A00",
+      "sequence_range": [0, 9],
+      "transmitted_packets": 10,
+      "tx_errors": 0,
+      "last_hop": 211,
+      "next_gap_ms": 495
+    },
+    "both_stopped_after_capture": true
+  },
+  "complete_iq": {
+    "path": "outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32",
+    "sample_count": 120000000,
+    "duration_sec": 48.0,
+    "size_bytes": 960000000,
+    "sha256": "f93968f74c6007343c8bf3e9612af71f803a9aca4249460950649cbc4564430f",
+    "size_check": "exactly sample_count * 8 bytes",
+    "runtime_manifest_sha256": "31eb577b26db745c3a993faa2946ad74f582294dfcb5f48b0645ceabfd536265",
+    "recorder_log_sha256": "b89b1b08cfa8401b045f932b6a4a10d22ee8d2115ae7b9a671c94d214e782179"
+  },
+  "noise_only_pretrial": {
+    "reason": "first recorder-ready attempt timed out before either START command; both board counters remained zero",
+    "path": "outputs/ota/dual-cr13-iq/dual-ab-20260810T064907Z.cf32",
+    "sample_count": 44749440,
+    "duration_sec": 17.899776,
+    "size_bytes": 357995520,
+    "sha256": "aeb02ecf17e045698585d48d253acd2ba831b0d44b3b1e05aa9377f46d316d89",
+    "use": "optional same-setup noise-floor/false-alarm reference; not a complete requested trial"
+  },
+  "interpretation": {
+    "success_claim": "Complete 48-second IQ and exact 10+10 board-side transmission truth were retained",
+    "decode_claim": "No multi-user decode-rate claim is made yet",
+    "collision_claim": "START commands were nearly simultaneous and random schedules may overlap, but actual overlap must be measured from IQ",
+    "rf_claim": "Uncalibrated bench OTA geometry; not a range, EIRP, sensitivity, capture-effect or regulatory-certification result",
+    "next_analysis": "Build time-frequency candidates, associate Headers/hop tracks by sequence ID, decode both application identities, then classify isolated, partial-overlap and full-overlap packets"
+  },
+  "status": "complete_iq_retained_pending_multi_user_offline_analysis"
+}

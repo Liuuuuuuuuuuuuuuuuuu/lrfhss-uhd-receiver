@@ -608,3 +608,35 @@ test at 923.2 MHz with the project 32-byte validation payload, not an AS923
 LR-FHSS data-rate/channel-plan or LoRaWAN MAC compliance claim. Curated hashes,
 the contaminated-run exclusion and both passing manifests are in
 `validation/board-a-ota-rp002-cr23.json`.
+
+## First simultaneous A/B single-input OTA IQ retention
+
+For the first multi-user artifact, Board A and Board B each used a matching
+antenna and B210 RF A/RX2 was the only receiver input. The three nodes were
+placed 15 cm apart as an equilateral triangle. Both boards were flashed with
+the clean `rp002-cr13` image: 923.2 MHz, -9 dBm, sync `0x2C0F7995`, CR 1/3,
+three Headers, BW code 8 / 1523.4 kHz, per-packet random hop IDs and 300–900 ms
+random gaps. B210 channel 0 recorded at 2.5 MS/s and 0 dB gain.
+
+After two serial worker threads were released by one software barrier, their
+START command timestamps differed by 63.467 us. This is command timing, not a
+calibrated RF start-time measurement. Board A session `0x0F6D0E21` transmitted
+sequences 0–9 and Board B session `0xB6051A00` independently transmitted
+sequences 0–9. Both reported exactly 10 successful transmissions, zero TX
+errors and stopped state after the capture.
+
+The receiver retained exactly 120,000,000 complex samples: 48.0 s and
+960,000,000 bytes of little-endian interleaved complex float32. Its SHA-256 is
+`f93968f74c6007343c8bf3e9612af71f803a9aca4249460950649cbc4564430f`.
+The file includes receiver pre-roll and post-transmission tail and is stored at
+`outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32`; it is intentionally
+excluded from Git because of its size.
+
+An earlier recorder-ready timeout ended before either START and left both
+board counters at zero. Its 17.899776 s / 357,995,520-byte IQ is retained as an
+optional same-setup noise-only reference, not as a requested trial. No realtime
+multi-user decode rate is claimed yet. The next analysis must detect actual
+time-frequency overlap, associate Header/hop tracks, recover both independent
+application identities, and classify isolated versus partial/full collisions.
+Curated paths, hashes and claim limits are in
+`validation/dual-ab-ota-cr13-iq-10.json`.

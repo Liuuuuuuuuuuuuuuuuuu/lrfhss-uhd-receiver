@@ -696,6 +696,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - Multi-seed AWGN replay：固定各 profile 的一包成功 IQ、使用獨立 noise seeds，在 −18/−19/−20/−21/−22 dB replay 座標分別得到 CR 1/3 的 10/10、20/20、30/30、16/20、3/10，以及 CR 2/3 的 10/10、17/20、4/30、0/20、0/10。−20 dB 的 26 個 CR 2/3 failures 全部是 payload CRC，顯示 acquisition 移開後可觀測 FEC 差異；但固定 waveform、不同 baseline 且非 Eb/N0，因此仍不宣稱 coding gain 或獨立封包 PER。紀錄於 <code>validation/board-b-rp002-awgn-seed-sweep.json</code>。
 - B210 rate smoke：2.5 MS/s / 40 MHz master clock 已有 CR 2/3 100/100；4 MS/s / 32 MHz 與 5 MS/s / 40 MHz 各完成乾淨版本 20/20，均無 UHD/queue/PHY/application error。三者均為硬體整數 decimation，且對 LR-FHSS 分別是 5120/8192/10240 samples/bit；4/5 MS/s 尚未長測，不取代 2.5 MS/s 預設。紀錄於 <code>validation/board-b-sample-rate-smoke.json</code>。
 - Board A 首次天線路徑 promotion：排除一輪因 Board B USB reset 自動重啟造成的雙通道污染後，RF B/RX2、channel 1、B210 gain 20 dB 依序通過 20/20 與 100/100；100 包序號 45–144 完整，0 PHY reject、0 application error、0 UHD overflow/timeout、0 queue drop，涵蓋 89 個 hop IDs。TX power 仍為 -9 dBm；20 dB 是接收增益。紀錄於 <code>validation/board-a-ota-rp002-cr23.json</code>，目前只宣告單發射端 bench OTA gate，不宣告 range、sensitivity、法規或 AS923 compliance。
+- 首次 A/B 同時發送、單一 RF input IQ retention：A、B 各用 RP002 CR 1/3 + 3 Headers 發送 10 包，兩個 START command 相差 63.467 us，板端各自確認 10 TX / 0 error；RF A/RX2 以 0 dB gain、2.5 MS/s 完整保留 48 秒／120M complex samples／960 MB IQ。三點為邊長 15 cm 正三角形。大型 IQ 留在 WSL，不進 Git；hash、session、sequence 與 noise-only pretrial 記於 <code>validation/dual-ab-ota-cr13-iq-10.json</code>。此階段只宣告資料完整保留，尚未宣告 multi-user decode rate。
 
 Unit tests 覆蓋：
 
@@ -721,6 +722,7 @@ Unit tests 覆蓋：
 | <code>matlab_reference/</code> | MATLAB ground-truth decoder |
 | <code>scripts/closed_loop_once.py</code> | 舊 bench-control firmware 的單包同步閉環 |
 | <code>scripts/run_autotx_trial.py</code> | bounded autonomous qualification |
+| <code>scripts/run_dual_iq_capture.py</code> | 同步控制兩板 bounded TX 並保留單一 B210 input 的完整連續 IQ |
 | <code>scripts/apply_iq_impairment.py</code> | cf32 CFO / Doppler / acceleration / AWGN 可重現注入與 hashes |
 | <code>scripts/run_awgn_sweep.py</code> | bounded multi-seed replay、failure-stage classification 與 Wilson intervals |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |

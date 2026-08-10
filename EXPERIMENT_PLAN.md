@@ -139,6 +139,15 @@ successive interference cancellation. A two-channel B210 test is useful for
 development but is not equivalent to two transmitters combined at one RF
 input, so both configurations must be labeled precisely.
 
+Status (2026-08-10): an intentionally simultaneous exploratory artifact now
+exists before the planned non-overlap gate. Boards A/B each transmitted 10
+RP002 CR 1/3 packets from matching antennas into one RF A/RX2 input in a 15 cm
+equilateral-triangle geometry. Board-side truth is exactly 10+10 with zero TX
+errors; 48 s / 960 MB of complete IQ was retained. This is a dataset-acquisition
+milestone only. Offline track association and identity recovery are still
+pending, and the non-overlap control remains required. See
+`validation/dual-ab-ota-cr13-iq-10.json`.
+
 ## Publication-quality reporting
 
 For every plotted point retain the exact manifest, source commit, firmware hash
