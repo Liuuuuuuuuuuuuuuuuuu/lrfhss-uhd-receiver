@@ -28,6 +28,15 @@
     "firmware_build": "891f3e3_rp002_cr23",
     "firmware_binary_sha256": "8df4a6966d7e315f59571934dbe2e6d895c6f322c0b6763bc2dadc2a847000ee"
   },
+  "pretrial_firmware_flash": {
+    "automatic_packets_before_stop": 5,
+    "counter_state_after_stop": {
+      "next_sequence": 5,
+      "tx_ok": 5,
+      "tx_errors": 0
+    },
+    "treatment": "Excluded from all OTA trial denominators because the bounded UHD receiver and before/after counter gate had not started"
+  },
   "exploratory_run": {
     "description": "Invalid for Board A PER: Board B restarted after USB detach and contaminated B210 channel 1 through dual-channel coupling",
     "rx_gain_db": 0,

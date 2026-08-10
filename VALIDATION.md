@@ -571,6 +571,10 @@ profile used by the conducted qualification: 923.2 MHz center, -9 dBm TX
 power, sync `0x2C0F7995`, CR 2/3, two Headers, FCC grid, BW code 8 / 1523.4
 kHz OCW, per-packet random hop IDs and 300–900 ms random gaps. The B210 used
 channel 1, 2.5 MS/s, 512 receive frames and 200 ms packetizer end silence.
+The autonomous image emitted five packets after flash/reset before the serial
+STOP was accepted (`tx_ok=5`, zero TX errors). They preceded the bounded UHD
+receiver and its before/after counter gate, so they are explicitly recorded
+but excluded from every OTA trial denominator.
 
 The first 20-packet exploration at 0 dB RX gain is deliberately retained as
 an invalid/negative control. Detaching Board B from WSL for the Board A flash
