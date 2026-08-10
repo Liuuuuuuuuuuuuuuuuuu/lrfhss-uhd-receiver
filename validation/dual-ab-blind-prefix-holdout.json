@@ -1,0 +1,132 @@
+{
+  "schema": "lrfhss.validation.blind-multiuser-prefix-holdout.v1",
+  "date_local": "2026-08-10",
+  "objective": "Discover active CFO-shifted LR-FHSS lattices from a fixed prefix of simultaneous mixture IQ and validate frozen estimates on packets beginning in the remaining suffix",
+  "provenance": {
+    "implementation_revision": "056954f70ee51920ffc09e0bf16df085ff5dc178",
+    "working_tree_during_recorded_replay": "source changes were committed unchanged after the replay; scripts, output reports and executable are individually hashed below",
+    "receiver_binary_sha256": "64e5c0bbd203f0e987773096a4758a395f3cb7890351e43f6817050b3c243612",
+    "discovery_script_sha256": "81b1855303e23b8407775cf0ebb215fc828dc749b33e89d9ae0a57eb518f4147",
+    "separator_script_sha256": "3056e5850cbcf5e0fc7998de7bdc363bbc4340e6c557e3661e5fdbfd66e7c133"
+  },
+  "source": {
+    "path": "outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32",
+    "format": "little-endian complex float32",
+    "sample_rate_sps": 2500000,
+    "center_frequency_hz": 923200000,
+    "sample_count": 120000000,
+    "duration_sec": 48.0,
+    "byte_count": 960000000,
+    "sha256": "f93968f74c6007343c8bf3e9612af71f803a9aca4249460950649cbc4564430f",
+    "read_only": true
+  },
+  "discovery": {
+    "input_scope": "simultaneous A+B mixture samples [0, 11250000)",
+    "training_start_sec": 0.0,
+    "training_end_sec": 4.5,
+    "training_frame_count": 1370,
+    "nfft": 32768,
+    "hop_samples": 8192,
+    "window": "Hann",
+    "maximum_peaks_per_frame": 4,
+    "minimum_peak_score_db": 35.0,
+    "grid_step_hz": 25390.625,
+    "base_offset_hz": -12695.3125,
+    "cluster_window_hz": 500.0,
+    "peak_observations": 1663,
+    "report_path": "outputs/ota/dual-cr13-iq/blind-cfo-prefix4p5s.json",
+    "report_sha256": "113c4ad0775cb3e35c07ab722476312869e92b2b2d625bbdb0feb57a14ada58f",
+    "lattices": [
+      {
+        "track_id": "track-0",
+        "offset_hz": -2258.30078125,
+        "support_frames": 763,
+        "support_observations": 828,
+        "median_peak_score_db": 76.79673467931448,
+        "residual_mad_hz": 61.03515625
+      },
+      {
+        "track_id": "track-1",
+        "offset_hz": 381.4697265625,
+        "support_frames": 762,
+        "support_observations": 822,
+        "median_peak_score_db": 73.93047502566043,
+        "residual_mad_hz": 61.03515625
+      }
+    ],
+    "prohibited_information": {
+      "isolated_A_or_B_capture": false,
+      "control_estimated_CFO": false,
+      "board_identity": false,
+      "expected_session_or_sequence": false,
+      "payload_bytes": false,
+      "decoder_or_CRC_result": false
+    }
+  },
+  "anonymous_reconstruction": {
+    "separator_parameters": {
+      "mask_half_width_hz": 500.0,
+      "activation_db_above_frame_median": 6.0,
+      "minimum_persistent_frames": 15,
+      "activity_pad_frames": 4
+    },
+    "track_0": {
+      "path": "outputs/offline-multiuser/blind-prefix4p5s-track0.cf32",
+      "byte_count": 960000000,
+      "sha256": "96ea4dde07822104ec49aa130455646db5eb4bdc535129a9926d242cd00c311c",
+      "events_path": "outputs/offline-multiuser/blind-prefix4p5s-track0.jsonl",
+      "events_sha256": "ddb95a31c6e2c91a4e84e8722b0ce46d97ce8c6dbc7427788e70df6fe1f0afc5"
+    },
+    "track_1": {
+      "path": "outputs/offline-multiuser/blind-prefix4p5s-track1.cf32",
+      "byte_count": 960000000,
+      "sha256": "053c0224745f294cef1bf8382c5f73b6b12453cef63b7b82036793b8f6b128be",
+      "events_path": "outputs/offline-multiuser/blind-prefix4p5s-track1.jsonl",
+      "events_sha256": "2060ffd84b3badd43126c323e5077577b7fde52b2226fdafc833720fed46e27f"
+    },
+    "identity_rule": "tracks are ordered only by estimated offset; A/B identity is observed after PHY decoding and independent application validation"
+  },
+  "result": {
+    "full_trace": {
+      "track_0_post_validation_identity": "A",
+      "track_0_session": "0x0F6D0E21",
+      "track_0_sequences": [0, 9],
+      "track_0_unique_valid": 10,
+      "track_1_post_validation_identity": "B",
+      "track_1_session": "0xB6051A00",
+      "track_1_sequences": [0, 9],
+      "track_1_unique_valid": 10,
+      "combined_unique_valid": 20,
+      "phy_rejected": 0,
+      "application_failures": 0,
+      "duplicates": 0,
+      "missing_inside_ranges": 0,
+      "decode_failures": 0
+    },
+    "strict_suffix": {
+      "definition": "packet reconstruction window begins at or after sample 11250000 (4.5 s); no sample from these packets was used by discovery",
+      "track_0_sequences": [1, 9],
+      "track_0_first_start_sec": 5.133728,
+      "track_0_unique_valid": 9,
+      "track_1_sequences": [1, 9],
+      "track_1_first_start_sec": 4.7863872,
+      "track_1_unique_valid": 9,
+      "combined_unique_valid": 18,
+      "combined_expected": 18,
+      "recovery_rate": 1.0
+    }
+  },
+  "commands": {
+    "discover": "python3 scripts/discover_cfo_lattices.py outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32 --train-duration-sec 4.5 --output outputs/ota/dual-cr13-iq/blind-cfo-prefix4p5s.json",
+    "separate": "python3 scripts/separate_cfo_lattices.py outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32 --output-a outputs/offline-multiuser/blind-prefix4p5s-track0.cf32 --output-b outputs/offline-multiuser/blind-prefix4p5s-track1.cf32 --discovery-json outputs/ota/dual-cr13-iq/blind-cfo-prefix4p5s.json --activation-db 6 --mask-half-width-hz 500 --min-active-frames 15",
+    "decode_template": "./build/lrfhss_rx --file TRACK.cf32 --stream --rate 2.5e6 --freq 923.2e6 --phy-profile rp002 --expect-autotx --packetizer-end-silence 0.2 --packetizer-min-rms 0.001 --jsonl EVENTS.jsonl"
+  },
+  "claim_limits": [
+    "This is one retained high-SNR two-user bench-OTA recording, not a statistical PER or sensitivity result",
+    "The RP002 grid constants are waveform priors; user count, CFO centers and identities are not provided to discovery",
+    "Thresholds were developed and validated on the same physical recording; the prefix/suffix gate prevents temporal estimator leakage but is not an independent-recording generalization test",
+    "The present separator is limited to exactly two output tracks and writes full derived IQ files; it is offline and not resource-bounded realtime",
+    "Resolvable CFO modes make this recording favorable; coincident CFO, near-far, additional users and hop-level collision behavior remain unproven",
+    "The result is RP002-shaped bare-PHY validation with a custom 32-byte application truth, not LoRaWAN MAC, regional compliance or a satellite link"
+  ]
+}

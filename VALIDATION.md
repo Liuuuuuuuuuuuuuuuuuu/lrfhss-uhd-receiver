@@ -736,3 +736,35 @@ statistics. It also remains an RP002 waveform/application experiment rather
 than LoRaWAN MAC or AS923 plan compliance. Commands, artifact hashes, overlap
 pairs, intermediate failures and exact limits are preserved in
 `validation/dual-ab-ota-cr13-offline-decode.json`.
+
+### Mixture-only blind CFO-lattice prefix/hold-out gate
+
+The same immutable A+B source was reprocessed without reading either isolated
+control. A blind detector retained up to four separated STFT peaks per frame,
+folded their frequencies modulo the known 25.390625 kHz waveform grid and
+clustered persistent modes in circular residual space. Only samples from
+0.0–4.5 s were available to discovery. The method did not receive board count,
+board identity, session/sequence fields, payload bytes, CRC results or decoder
+output.
+
+The prefix contained 1,370 STFT frames and 1,663 qualifying peak observations.
+It found exactly two modes: -2258.300781 Hz (763 supporting frames) and
++381.469727 Hz (762 supporting frames), each with 61.035 Hz median absolute
+residual. They were routed as anonymous track-0/track-1 in offset order. Only
+after complete PHY and independent 32-byte application validation did they
+resolve to Board A and Board B.
+
+With these estimates frozen, A sequences 1–9 and B sequences 1–9 begin after
+the 4.5 s boundary and therefore form a strict suffix: 18/18 passed. Including
+the two sequence-0 packets observed inside the prefix, the complete replay was
+20/20 with zero PHY reject, application failure, duplicate, missing sequence or
+decode failure. This promotes mixture-only user discovery on this recording;
+it does not yet promote generalization because thresholds and the final gate
+still share one physical trace.
+
+The favorable 2.64 kHz residual separation remains an explicit limitation.
+The current separator also assumes exactly two output files and is offline.
+Coincident residuals, near-far imbalance, additional users, shared-candidate
+global association, hop-level collision truth and bounded realtime execution
+remain open. Exact commands, hashes, leakage boundaries and suffix definition
+are in `validation/dual-ab-blind-prefix-holdout.json`.
