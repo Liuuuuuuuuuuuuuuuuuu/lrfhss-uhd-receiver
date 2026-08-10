@@ -120,6 +120,15 @@ antenna separation and local regulatory constraints. Begin with one board,
 short bounded trials and the same payload truth. Compare conducted and OTA
 results using identical receiver commits and packet profiles.
 
+Status (2026-08-10): Board A on RF B/RX2 passed the first RP002 CR 2/3 antenna
+gate at -9 dBm TX and 20 dB B210 RX gain: 20/20 promotion followed by 100/100
+qualification, with no PHY/system/application error. An earlier 0 dB
+exploration is excluded from Board A PER because a USB detach reset Board B
+into autonomous TX and its independently identified payload coupled into
+channel 1. Before treating Phase D as complete, record antenna models/gains,
+separation, orientation and environment, then run gain/distance repeats with
+confidence intervals. See `validation/board-a-ota-rp002-cr23.json`.
+
 ## Phase E — multi-user reception
 
 First run two independent boards without temporal overlap to validate identity

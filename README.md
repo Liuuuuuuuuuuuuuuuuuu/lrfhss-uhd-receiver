@@ -695,6 +695,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - AWGN acquisition exploration：預設 35 dB detector 在 −5/−6 dB replay 座標間先失效；降低 threshold 可把共同通過點推到 30 dB/−10 dB、25 dB/−15 dB。15 dB threshold、−20 dB 時 CR 1/3 完整 PASS，CR 2/3 則在 Header/hop PASS 後 payload CRC FAIL；這只是單 packet/seed 的假說生成結果，不是 coding gain 或 sensitivity 數字。紀錄於 <code>validation/board-b-rp002-awgn-exploration.json</code>。
 - Multi-seed AWGN replay：固定各 profile 的一包成功 IQ、使用獨立 noise seeds，在 −18/−19/−20/−21/−22 dB replay 座標分別得到 CR 1/3 的 10/10、20/20、30/30、16/20、3/10，以及 CR 2/3 的 10/10、17/20、4/30、0/20、0/10。−20 dB 的 26 個 CR 2/3 failures 全部是 payload CRC，顯示 acquisition 移開後可觀測 FEC 差異；但固定 waveform、不同 baseline 且非 Eb/N0，因此仍不宣稱 coding gain 或獨立封包 PER。紀錄於 <code>validation/board-b-rp002-awgn-seed-sweep.json</code>。
 - B210 rate smoke：2.5 MS/s / 40 MHz master clock 已有 CR 2/3 100/100；4 MS/s / 32 MHz 與 5 MS/s / 40 MHz 各完成乾淨版本 20/20，均無 UHD/queue/PHY/application error。三者均為硬體整數 decimation，且對 LR-FHSS 分別是 5120/8192/10240 samples/bit；4/5 MS/s 尚未長測，不取代 2.5 MS/s 預設。紀錄於 <code>validation/board-b-sample-rate-smoke.json</code>。
+- Board A 首次天線路徑 promotion：排除一輪因 Board B USB reset 自動重啟造成的雙通道污染後，RF B/RX2、channel 1、B210 gain 20 dB 依序通過 20/20 與 100/100；100 包序號 45–144 完整，0 PHY reject、0 application error、0 UHD overflow/timeout、0 queue drop，涵蓋 89 個 hop IDs。TX power 仍為 -9 dBm；20 dB 是接收增益。紀錄於 <code>validation/board-a-ota-rp002-cr23.json</code>，目前只宣告單發射端 bench OTA gate，不宣告 range、sensitivity、法規或 AS923 compliance。
 
 Unit tests 覆蓋：
 
@@ -741,7 +742,7 @@ Unit tests 覆蓋：
 - hop validator 已擬合整包 common CFO 與線性 Doppler rate；單一 hop 內仍用 fixed-frequency demod，尚無 acceleration 或跨 packet trajectory model。
 - 沒有 LoRaWAN MAC、join、keys、MIC、network server 或 gateway forwarder。
 - 沒有 RF channel emulator；conducted path 目前是固定 attenuation。
-- 沒有宣告 OTA 法規、LoRaWAN compliance 或 satellite-link certification。
+- 已完成 Board A 單發射端 100-packet bench OTA gate，但尚未量測校正後 EIRP、接收功率、距離／方向／環境 sweep，也沒有宣告 OTA 法規、LoRaWAN compliance 或 satellite-link certification。
 
 ### 9.2 建議實驗順序
 
@@ -749,8 +750,8 @@ Unit tests 覆蓋：
 2. 掃描 RX gain、attenuation、frequency offset 與 SNR，建立 PER waterfall。
 3. 由已通過的 random-gap 300 ms 下限繼續縮短，找出 packetizer 與 decoder throughput 極限。
 4. 加入可控 CFO、Doppler rate、amplitude fade、短 pass window 與 burst traffic model。
-5. 換天線做低功率、近距離 OTA，先重複同一份 acceptance criteria。
-6. Board A/B time-division 多對一，先避免碰撞。
+5. 以已通過的 Board A 100-packet OTA 為基準，補記天線型號／增益、距離、方向與環境，掃描 RX gain 和距離並附信賴區間。
+6. Board A/B time-division 多對一，先避免碰撞並防止 USB reset 導致非預期 autonomous TX。
 7. 加入部分與完全重疊 collision matrix。
 8. 實作 multi-track packetizer / Header clustering / possible SIC。
 9. 另開 LoRaWAN-compliant profile，不與目前 ground-truth profile 混在同一驗證步驟。

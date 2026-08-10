@@ -562,3 +562,45 @@ more USB bandwidth, memory and FFT work, and they have only 20-packet evidence.
 2.5 MS/s remains the default until 4/5 MS/s complete long transport and
 packetizer qualifications. Details and manifest hashes are in
 `validation/board-b-sample-rate-smoke.json`.
+
+## First Board A antenna-path qualification
+
+Board A and B210 RF B/RX2 were changed from the path1 conducted connection to
+antennas. Board A was flashed with the same clean `rp002-cr23` transmitter
+profile used by the conducted qualification: 923.2 MHz center, -9 dBm TX
+power, sync `0x2C0F7995`, CR 2/3, two Headers, FCC grid, BW code 8 / 1523.4
+kHz OCW, per-packet random hop IDs and 300–900 ms random gaps. The B210 used
+channel 1, 2.5 MS/s, 512 receive frames and 200 ms packetizer end silence.
+
+The first 20-packet exploration at 0 dB RX gain is deliberately retained as
+an invalid/negative control. Detaching Board B from WSL for the Board A flash
+reset Board B into autonomous transmission. The receiver formed three
+candidates on channel 1: two PHY rejects and one valid packet whose independent
+application identity was Board B, not Board A. This proves that B210 dual-
+channel/path coupling contaminated the run; reporting it as Board A OTA PER
+would be incorrect. Both boards were explicitly stopped before repeating the
+test.
+
+With Board B stopped and B210 RX gain increased to 20 dB, the bounded promotion
+run passed 20 TX / 20 unique Board A decodes. Sequences 25–44 were complete;
+all 20 packets had distinct observed hop IDs, and there were zero PHY rejects,
+application failures, duplicates, UHD overflows/timeouts or dropped decode
+windows. The measured gaps spanned 312–878 ms. The 20 dB value is receiver
+gain, not LR1121 transmit power.
+
+The unchanged setup then passed the 100-packet gate: sequences 45–144, 100 TX,
+100 decode attempts and 100 unique valid packets with no missing sequence,
+PHY reject, application error, duplicate, UHD overflow/timeout or queue drop.
+The 198.305 s TX window covered 89 hop IDs over the observed range 0–381 and
+303–898 ms gaps. Gross application goodput was 125.29 bit/s. With zero observed
+errors in 100 trials, the exact one-sided 95% PER upper bound is 2.9513%; this
+is not evidence that the true PER is exactly zero.
+
+This promotes only the first single-transmitter bench OTA gate. Antenna model,
+gain, separation, orientation, environment, EIRP and received power were not
+recorded, so the result is not a calibrated range, sensitivity, fading, link-
+budget or regulatory-certification claim. It also remains an RP002 waveform
+test at 923.2 MHz with the project 32-byte validation payload, not an AS923
+LR-FHSS data-rate/channel-plan or LoRaWAN MAC compliance claim. Curated hashes,
+the contaminated-run exclusion and both passing manifests are in
+`validation/board-a-ota-rp002-cr23.json`.
