@@ -207,6 +207,10 @@ class StreamVerifier {
         if (!options.jsonl.empty()) {
             json_.open(options.jsonl, std::ios::out | std::ios::trunc);
             if (!json_) throw std::runtime_error("cannot open JSONL output: " + options.jsonl);
+            // Frequency-separation and timing analyses operate below 1 kHz / 1 ms.
+            // The iostream default of six significant digits would round a
+            // 923 MHz RF center to roughly 1 kHz and destroy collision truth.
+            json_ << std::setprecision(15);
         }
         if (!options.failure_dir.empty()) std::filesystem::create_directories(options.failure_dir);
     }
@@ -387,6 +391,17 @@ class StreamVerifier {
                       << ",\"hop_residual_hz\":" << decoded.hop_sequence.max_abs_residual_hz
                       << ",\"hop_common_offset_hz\":"
                       << decoded.hop_sequence.common_offset_hz
+                      << ",\"header_start_sec\":"
+                      << decoded.header.header_start_time
+                      << ",\"header_count\":" << decoded.header.header_count
+                      << ",\"expected_payload_hops\":"
+                      << decoded.header.expected_payload_hops
+                      << ",\"expected_total_hops\":"
+                      << decoded.header.expected_total_hops
+                      << ",\"grid_code\":" << decoded.header.grid_code
+                      << ",\"bandwidth_code\":" << decoded.header.bandwidth_code
+                      << ",\"hopping_enabled\":"
+                      << (decoded.header.hopping_enabled ? "true" : "false")
                       << ",\"header_residual_cfo_hz\":"
                       << decoded.header.residual_cfo_hz
                       << ",\"detector_peak_score_db\":"
@@ -395,7 +410,29 @@ class StreamVerifier {
                       << ",\"burst_peak\":" << burst_peak
                       << ",\"doppler_rate_hz_per_sec\":"
                       << decoded.hop_sequence.doppler_rate_hz_per_sec
-                      << "}\n" << std::flush;
+                      << ",\"hops\":[";
+                for (std::size_t hop_index = 0; hop_index < decoded.hops.size(); ++hop_index) {
+                    const auto& hop = decoded.hops[hop_index];
+                    const double observed_center_sec =
+                        0.5 * (hop.observed_start_sec + hop.observed_end_sec);
+                    const double modeled_rf_hz = hop.theoretical_rf_hz +
+                        decoded.hop_sequence.common_offset_hz +
+                        decoded.hop_sequence.doppler_rate_hz_per_sec * observed_center_sec;
+                    if (hop_index != 0) json_ << ',';
+                    json_ << "{\"number\":" << hop.number
+                          << ",\"type\":\""
+                          << (hop.type == lrfhss::HopType::Header ? "header" : "payload")
+                          << "\",\"start_sec\":" << hop.start_sec
+                          << ",\"end_sec\":" << hop.end_sec
+                          << ",\"observed_start_sec\":" << hop.observed_start_sec
+                          << ",\"observed_end_sec\":" << hop.observed_end_sec
+                          << ",\"theoretical_rf_hz\":" << hop.theoretical_rf_hz
+                          << ",\"modeled_rf_hz\":" << modeled_rf_hz
+                          << ",\"observed_rf_hz\":"
+                          << config.center_frequency + hop.frequency_offset_hz
+                          << ",\"score_db\":" << hop.score_db << '}';
+                }
+                json_ << "]}\n" << std::flush;
             }
         } catch (const std::exception& error) {
             ++decode_failures_;

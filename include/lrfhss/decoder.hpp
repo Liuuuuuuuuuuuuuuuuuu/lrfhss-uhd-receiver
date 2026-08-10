@@ -49,6 +49,9 @@ struct Hop {
     double observed_start_sec = 0;
     double observed_end_sec = 0;
     double frequency_offset_hz = 0;
+    // Nominal RF center generated from the decoded hopping sequence before
+    // receiver-specific CFO/Doppler nuisance terms are applied.
+    double theoretical_rf_hz = 0;
     double score_db = 0;
     HopType type = HopType::Payload;
 };

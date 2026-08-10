@@ -964,6 +964,7 @@ std::optional<std::vector<Hop>> associate_hop_track(
         hop.type = is_header ? HopType::Header : HopType::Payload;
         hop.start_sec = expected_start;
         hop.end_sec = expected_start + duration;
+        hop.theoretical_rf_hz = theory.rf_hz[expected_index];
         selected.push_back(hop);
         previous = best;
     }
