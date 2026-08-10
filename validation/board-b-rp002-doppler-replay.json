@@ -1,0 +1,120 @@
+{
+  "schema": "lrfhss-rp002-doppler-replay-v1",
+  "date_utc": "2026-08-10",
+  "purpose": "Locate the current official-waveform decoder boundary under reproducible synthetic linear Doppler",
+  "baseline": {
+    "profile": "rp002-cr13",
+    "firmware_reported_build": "891f3e3_rp002_cr13",
+    "board": "B",
+    "board_path": "path0 / 30 dB / RF A RX2",
+    "frequency_hz": 923200000,
+    "sample_rate_hz": 2500000,
+    "rx_gain_db": 0.0,
+    "session_id_hex": "42D155C3",
+    "sequence": 103,
+    "hop_sequence": 278,
+    "coding_rate": "1/3",
+    "header_replicas": 3,
+    "bandwidth_code": 8,
+    "sample_count": 6566880,
+    "duration_sec": 2.626752,
+    "cf32_sha256": "56d57a49c2cda0397524929cc402722320e7eac692a4f2753d1ae0bad8e741fe",
+    "source_artifact": "outputs/doppler-baseline/rp002-cr13-first-valid.cf32"
+  },
+  "impairment_model": {
+    "tool": "scripts/apply_iq_impairment.py",
+    "phase_cycles": "cfo*t + 0.5*doppler_rate*t^2 + doppler_acceleration*t^3/6",
+    "cfo_hz": 20000,
+    "doppler_acceleration_hz_per_sec2": 0,
+    "awgn": null,
+    "seed": 20260810,
+    "note": "The selected rates are a decoder boundary sweep, not a claim that every value represents a particular orbit"
+  },
+  "decoder": {
+    "source_commit": "82e28c596364ce40ea88e0b17bfbe622c7b75dd4",
+    "source_dirty": false,
+    "binary_sha256": "e01aed8ef0e43240b1a06a957df4d997df329bb9429be67c74005edde8f15d1f",
+    "trajectory_model": "least-squares common CFO plus linear Doppler rate over observed hop-center times",
+    "hop_residual_tolerance_hz": 1000,
+    "validation_rule": "Header CRC, payload CRC, application validation and detrended hop residual must all pass"
+  },
+  "replays": [
+    {
+      "name": "baseline",
+      "injected_doppler_rate_hz_per_sec": 0,
+      "estimated_doppler_rate_hz_per_sec": 2.7,
+      "maximum_detrended_hop_residual_hz": 73.7,
+      "header_crc_pass": true,
+      "payload_crc_pass": true,
+      "hop_sequence_pass": true,
+      "application_pass": true
+    },
+    {
+      "name": "cfo20k-rate200",
+      "injected_doppler_rate_hz_per_sec": 200,
+      "final_injected_offset_hz": 20525.3504,
+      "output_cf32_sha256": "3b570e2155437e44d2efed6cf5e18bc184130c1bf1c4dc7e26bddcfcb262ecc5",
+      "estimated_doppler_rate_hz_per_sec": 206.9,
+      "maximum_detrended_hop_residual_hz": 67.6,
+      "header_crc_pass": true,
+      "payload_crc_pass": true,
+      "hop_sequence_pass": true,
+      "application_pass": true
+    },
+    {
+      "name": "cfo20k-rate500",
+      "injected_doppler_rate_hz_per_sec": 500,
+      "final_injected_offset_hz": 21313.376,
+      "output_cf32_sha256": "2a5f0867576d90c489d898e48bcf57bbbb2e80002f5ef0e7e5a770371f68d983",
+      "estimated_doppler_rate_hz_per_sec": 501.9,
+      "maximum_detrended_hop_residual_hz": 50.3,
+      "header_crc_pass": true,
+      "payload_crc_pass": true,
+      "hop_sequence_pass": true,
+      "application_pass": true
+    },
+    {
+      "name": "cfo20k-rate1000",
+      "injected_doppler_rate_hz_per_sec": 1000,
+      "final_injected_offset_hz": 22626.752,
+      "output_cf32_sha256": "3d27fff5d7cbd8d11cf1f2e895ded71baf9a219125a8b77543e526669c0e6d43",
+      "estimated_doppler_rate_hz_per_sec": 997.7,
+      "maximum_detrended_hop_residual_hz": 66.7,
+      "header_crc_pass": true,
+      "payload_crc_pass": true,
+      "hop_sequence_pass": true,
+      "application_pass": true,
+      "pre_linear_fit_result": "payload decoded correctly but the constant-CFO-only validator rejected a 1358.0 Hz residual"
+    },
+    {
+      "name": "cfo20k-rate2000",
+      "injected_doppler_rate_hz_per_sec": 2000,
+      "final_injected_offset_hz": 25253.504,
+      "output_cf32_sha256": "6b96478a0d5b69b1e939855e3f87df88573eccb3f6f6464b75bc60889bb2a500",
+      "header_crc_pass": false,
+      "payload_crc_pass": false,
+      "hop_sequence_pass": false,
+      "application_pass": false,
+      "failure_stage": "Header CRC-8",
+      "interpretation": "The packet fails before trajectory validation; linear detrending does not mask the intra-Header demodulation limit"
+    }
+  ],
+  "legacy_regression": {
+    "board_b_capture": {
+      "header_crc_pass": true,
+      "payload_crc_pass": true,
+      "hop_sequence_pass": true,
+      "estimated_doppler_rate_hz_per_sec": -15.5,
+      "maximum_detrended_hop_residual_hz": 53.5
+    },
+    "board_a_capture": {
+      "header_crc_pass": true,
+      "payload_crc_pass": true,
+      "hop_sequence_pass": true,
+      "estimated_doppler_rate_hz_per_sec": 17.5,
+      "maximum_detrended_hop_residual_hz": 41.3
+    }
+  },
+  "claim_limit": "This single-packet deterministic replay validates the impairment tool and exposes decoder behavior; it is not a statistical PER-versus-Doppler result",
+  "next_experiment": "Capture matched CR 1/3 and CR 2/3 baselines, then run repeated seeded SNR and physically plausible Doppler trajectory sweeps"
+}

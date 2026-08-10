@@ -464,3 +464,29 @@ the measured gross application goodput was 124.313 bit/s for CR 2/3 versus
 compare PER/goodput under controlled attenuation and Doppler, rather than
 merely accumulating more high-SNR packets. Full hashes and manifests are in
 `validation/board-b-rp002-waveform-qualification-100.json`.
+
+## Reproducible Doppler replay and linear trajectory validation
+
+The receiver can now save the first complete validated spectral burst rather
+than relying on an arbitrary fixed IQ window. A Board B RP002 CR 1/3 packet
+(sequence 103, hop ID 278) produced a 6,566,880-sample, 2.626752 s baseline
+with SHA-256 `56d57a49...e741fe`. The impairment tool applies a documented phase
+polynomial and records the input/output hashes, seed, CFO, Doppler rate,
+acceleration and optional complex-sample AWGN.
+
+With a +20 kHz initial CFO, injected linear rates of 200, 500 and 1000 Hz/s
+all retained zero sync errors and passed Header CRC, payload CRC, application
+truth and hop-sequence validation. The fitted rates were 206.9, 501.9 and
+997.7 Hz/s; maximum residuals after detrending were 67.6, 50.3 and 66.7 Hz.
+Before fitting a linear trajectory, the 1000 Hz/s replay decoded the payload
+correctly but was falsely rejected by the constant-CFO-only hop check with a
+1358.0 Hz residual.
+
+At 2000 Hz/s the decoder failed Header CRC before hop validation. This is a
+useful negative result: fitting a packet-level slope fixes the false hop check
+but does not hide the present fixed-frequency demodulation limit within one
+Header/hop. Both legacy Board A/B captures still pass after the change. The
+exact implementation revision, binary hash, injected-file hashes and claim
+limits are in `validation/board-b-rp002-doppler-replay.json`. This is a
+single-packet deterministic boundary test, not yet a statistical
+PER-versus-Doppler curve.
