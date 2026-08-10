@@ -104,6 +104,7 @@ def main() -> int:
     duration.add_argument("--seconds", type=float)
     duration.add_argument("--packets", type=int)
     parser.add_argument("--gain", type=float, default=0.0)
+    parser.add_argument("--rate", type=float, default=2.5e6)
     parser.add_argument("--phy-profile", choices=("legacy", "rp002"), default="legacy")
     parser.add_argument("--lead", type=float, default=2.0)
     parser.add_argument("--tail", type=float, default=4.0)
@@ -123,6 +124,8 @@ def main() -> int:
         parser.error("--packetizer-end-silence-ms must be positive")
     if args.num_recv_frames <= 0:
         parser.error("--num-recv-frames must be positive")
+    if args.rate <= 0:
+        parser.error("--rate must be positive")
 
     project = Path(__file__).resolve().parents[1]
     receiver_binary = project / "build/lrfhss_rx"
@@ -154,7 +157,7 @@ def main() -> int:
             "--device", f"type=b200,serial=8000304,num_recv_frames={args.num_recv_frames}",
             "--images", str(project / "uhd_images"),
             "--channel", str(args.channel), "--antenna", "RX2",
-            "--freq", "923.2e6", "--rate", "2.5e6", "--gain", str(args.gain),
+            "--freq", "923.2e6", "--rate", str(args.rate), "--gain", str(args.gain),
             "--phy-profile", args.phy_profile,
             "--packetizer-end-silence", str(args.packetizer_end_silence_ms / 1000.0),
             "--jsonl", str(events_path),
@@ -284,7 +287,7 @@ def main() -> int:
         "usrp_serial": "8000304",
         "channel": args.channel,
         "frequency_hz": 923_200_000,
-        "sample_rate": 2_500_000,
+        "sample_rate": args.rate,
         "rx_gain_db": args.gain,
         "receiver_phy_profile": args.phy_profile,
         "receiver_source_commit": receiver_source_commit,
