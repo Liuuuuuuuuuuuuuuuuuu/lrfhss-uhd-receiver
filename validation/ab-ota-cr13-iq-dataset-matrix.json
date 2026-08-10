@@ -98,6 +98,53 @@
     "consequence": "the individual captures are channel/transmitter controls, not sample-wise components that may be subtracted from the simultaneous IQ",
     "recommended_use": "estimate per-board CFO/power/spectral templates and validate identity decoding on A-only/B-only before applying track association to the mixture"
   },
+  "quick_sanity_check": {
+    "source_interval_sec": [1.0, 7.0],
+    "detector_fft_score_max_db": {
+      "noise_only": 28.24,
+      "a_only": 79.44,
+      "b_only": 75.76,
+      "a_plus_b": 79.09
+    },
+    "complex_peak_relative_to_full_scale": {
+      "noise_only": 0.0007425,
+      "a_only": 0.0100179,
+      "b_only": 0.0065938,
+      "a_plus_b": 0.0163365
+    },
+    "clipping_interpretation": "maximum observed complex magnitude was 0.01634 relative to nominal full scale 1.0; no clipping indication",
+    "a_only_decode": {
+      "result": "PASS",
+      "device": "A",
+      "session_id_hex": "0x0F6D0E21",
+      "sequence": 10,
+      "hop_sequence_id": 336,
+      "header_crc": true,
+      "payload_crc": true,
+      "hop_sequence_check": true,
+      "application_payload": true,
+      "max_hop_residual_hz": 63.9,
+      "estimated_doppler_rate_hz_s": 4.9
+    },
+    "b_only_decode": {
+      "result": "PASS",
+      "device": "B",
+      "session_id_hex": "0xB6051A00",
+      "sequence": 10,
+      "hop_sequence_id": 150,
+      "header_crc": true,
+      "payload_crc": true,
+      "hop_sequence_check": true,
+      "application_payload": true,
+      "max_hop_residual_hz": 72.2,
+      "estimated_doppler_rate_hz_s": 3.5
+    },
+    "simultaneous_legacy_single_track_decode": {
+      "result": "EXPECTED_FAIL",
+      "reason": "packet burst is truncated",
+      "interpretation": "the current single-track offline decoder cannot assign mixed A/B hops; this is not evidence of corrupt IQ"
+    }
+  },
   "storage": {
     "raw_iq_location": "/home/liuuu/lrfhss-uhd-receiver/outputs/ota",
     "raw_iq_committed_to_git": false,

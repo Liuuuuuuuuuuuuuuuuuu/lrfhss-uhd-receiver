@@ -664,3 +664,26 @@ and A+B files they form a four-condition matrix suitable for estimating each
 board's CFO/power/channel template, validating identity on isolated packets,
 and then evaluating association in the mixture. The consolidated inventory is
 `validation/ab-ota-cr13-iq-dataset-matrix.json`.
+
+### Pre-disconnect IQ sanity check
+
+All four retained source files were re-read and matched their recorded byte
+counts and SHA-256 hashes. Equal 1–7 s slices were then inspected. Noise-only
+had a maximum narrowband detector score of 28.24 dB, while A-only, B-only and
+A+B reached 79.44, 75.76 and 79.09 dB. Their maximum complex magnitudes were
+0.01002, 0.00659 and 0.01634 relative to nominal full scale 1.0, so the close
+15 cm two-user capture shows no clipping indication.
+
+The unmodified C++ decoder completely recovered the first packet from both
+isolated slices. A-only decoded device A, session `0x0F6D0E21`, sequence 10 and
+hop ID 336; B-only decoded device B, session `0xB6051A00`, sequence 10 and hop
+ID 150. Both had zero sync errors and passed Header CRC, payload CRC, complete
+32-byte application truth and theoretical hop-sequence validation. Maximum hop
+residuals were 63.9 and 72.2 Hz.
+
+Applying the current single-track decoder directly to the simultaneous slice
+returned `packet burst is truncated`. This is the expected present limitation:
+the detector sees mixed A/B activity but has no multi-user track association.
+Together with the strong unclipped spectra and two isolated end-to-end passes,
+it is not classified as file corruption or RF capture failure. Exact quick-
+check measurements are included in the consolidated dataset manifest.
