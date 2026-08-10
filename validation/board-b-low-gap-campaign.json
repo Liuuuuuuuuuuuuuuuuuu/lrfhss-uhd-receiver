@@ -179,13 +179,70 @@
       "system_error_counts": {"tx": 0, "decode": 0, "phy_reject": 0, "uhd_overflow": 0, "uhd_timeout": 0, "queue_drop": 0, "application": 0},
       "gross_app_goodput_bps": 165.679,
       "result": "pass"
+    },
+    {
+      "stage": "A3_10000_qualification_primary_decoder",
+      "timestamp_utc": "2026-08-09T23:02:10Z",
+      "firmware_reported_build": "0a6862f_random_60",
+      "firmware_binary_sha256": "b77e90a9bad5d191f940c5d6047f50f0316930b0d2a7a0e81c54910f6f6b749c",
+      "receiver_source_commit": "e74ed02",
+      "session_id_hex": "76D5C265",
+      "sequence_range": [3205, 13204],
+      "configured_gap_ms": [60, 150],
+      "packetizer_end_silence_ms": 35,
+      "uhd_num_recv_frames": 512,
+      "transmitted_packets": 10000,
+      "decode_attempts": 10000,
+      "received_unique_packets": 9998,
+      "missing_sequences": [4856, 9167],
+      "packet_error_rate": 0.0002,
+      "packet_error_rate_wilson_95_interval": [0.00005484892732085777, 0.0007289958440074673],
+      "observed_gap_ms": {"min": 60, "max": 150, "mean": 104.78645729145829},
+      "unique_hop_sequences": 384,
+      "tx_errors": 0,
+      "decode_failures": 0,
+      "phy_rejected": 2,
+      "uhd_overflows": 0,
+      "uhd_timeouts": 0,
+      "dropped_decode_jobs": 0,
+      "application_failures": 0,
+      "gross_app_goodput_bps": 166.237,
+      "failure_signature": "Both retained jobs passed Header CRC and hop sequence but failed payload CRC. Offline bounded timing-list replay recovered both exact 32-byte payloads; see board-b-a3-qualification-10000.json.",
+      "result": "raw_9998_of_10000; two_local_payload_timing_selection_errors"
+    },
+    {
+      "stage": "A3_crc_aided_live_regression",
+      "timestamp_utc": "2026-08-10T03:33:26Z",
+      "firmware_reported_build": "0a6862f_random_60",
+      "firmware_binary_sha256": "b77e90a9bad5d191f940c5d6047f50f0316930b0d2a7a0e81c54910f6f6b749c",
+      "receiver_source_commit": "9b28ff0",
+      "receiver_binary_sha256": "21fac3e6aeee694df8571ecd29431c7832ba1d72c56c7a90e515abb8e4d4fc89",
+      "session_id_hex": "76D5C265",
+      "sequence_range": [13205, 14204],
+      "configured_gap_ms": [60, 150],
+      "packetizer_end_silence_ms": 35,
+      "uhd_num_recv_frames": 512,
+      "transmitted_packets": 1000,
+      "decode_attempts": 1000,
+      "received_unique_packets": 1000,
+      "packet_error_rate": 0.0,
+      "zero_error_exact_one_sided_95_upper_bound": 0.0029912495450953314,
+      "crc_aided_timing_recoveries": 1,
+      "recovery_sequence": 13798,
+      "recovery_fragment_one_based": 3,
+      "recovery_timing_adjust_samples": [8, 0],
+      "observed_gap_ms": {"min": 60, "max": 150, "mean": 104.272},
+      "unique_hop_sequences": 362,
+      "system_error_counts": {"tx": 0, "decode": 0, "phy_reject": 0, "uhd_overflow": 0, "uhd_timeout": 0, "queue_drop": 0, "application": 0},
+      "gross_app_goodput_bps": 165.752,
+      "result": "pass; one online timing recovery with independent application validation"
     }
   ],
   "campaign_conclusion": {
-    "packetizer": "The silence-based packetizer remained one-job-per-packet down to a 35 ms closing threshold with 60-150 ms random gaps. The clean evidence includes a 200-packet gate and two independent 1000-packet runs.",
-    "transport": "One of two 256-frame 1000-packet A3 runs suffered a single five-packet loss cluster exactly coincident with two UHD overflows. The same configuration then passed 1000/1000, and a 512-frame run passed 1000/1000. The isolated run must remain in the record; one clean 512-frame run does not prove overflow elimination.",
+    "packetizer": "The silence-based packetizer remained one-job-per-packet down to a 35 ms closing threshold with 60-150 ms random gaps. The 10000-packet run produced exactly 10000 decode jobs and neither reject was a merge or split.",
+    "transport": "One 256-frame 1000-packet run suffered a five-packet cluster coincident with two UHD overflows. Its unchanged replicate, a 512-frame 1000-packet run, and the 512-frame 10000-packet run had zero UHD overflow/timeout. The isolated failure remains reported; these runs support but do not prove universal overflow elimination.",
     "throughput": "At the current 32-byte CR 5/6 waveform, reducing the mean scheduled gap from roughly 225 ms to 105 ms increased gross application goodput only from about 149-152 bit/s to about 165-166 bit/s. Packet airtime, not inter-packet waiting, is now the dominant throughput term.",
-    "next_gate": "Use 512 receive frames for the next 10000-packet A3 qualification. Do not shrink the silence gap further until the long transport run is classified."
+    "next_gate": "Phase A freeze criteria are met. Move to separately controlled frequency/Doppler experiments without changing the conducted cabling."
   },
   "source_artifacts_not_committed": [
     "outputs/qualification/board-b-20260809T205015Z.*",
@@ -194,7 +251,9 @@
     "outputs/qualification/board-b-20260809T213253Z.*",
     "outputs/qualification/board-b-20260809T213843Z.*",
     "outputs/qualification/board-b-20260809T220543Z.*",
-    "outputs/qualification/board-b-20260809T223242Z.*"
+    "outputs/qualification/board-b-20260809T223242Z.*",
+    "outputs/qualification/board-b-20260809T230210Z.*",
+    "outputs/qualification/board-b-20260810T033326Z.*"
   ],
-  "qualification_status": "short_gap_pass_transport_long_run_pending"
+  "qualification_status": "phase_a_complete_crc_aided_decoder_verified_live"
 }

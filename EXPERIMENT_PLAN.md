@@ -15,6 +15,9 @@ and retains negative results.
 - Record firmware build tag and binary SHA-256, receiver commit, session,
   sequence range, packetizer parameters, actual gap distribution and all error
   counters.
+- Require a manifest-v2 clean-worktree flag and receiver-binary SHA-256 for new
+  promotion runs. A dirty run may be diagnostic evidence but is not a final
+  publication point.
 - A trial passes only if TX errors, UHD overflow/timeouts, decode-queue drops,
   missing sequences, duplicates, PHY rejects and application failures are all
   zero, unless the experiment explicitly varies link quality.
@@ -46,22 +49,58 @@ After the smallest clean short gate is found, run a long qualification. Start
 with 1,000 packets; promote to 10,000 only when the shorter run has zero system
 errors and sufficient disk space for worst-case failure retention.
 
+Phase A status (2026-08-10): A0–A3 short gates are complete. The A3 10,000-
+packet run used 512 receive frames and produced exactly 10,000 decode jobs with
+zero transport, queue or transmitter error. Its primary decoder accepted 9,998;
+the two retained payload-CRC rejects were localized to single-fragment timing
+choices and recovered offline by the bounded timing-list decoder. A fresh live
+1,000-packet regression then passed 1,000/1,000 and exercised one online timing
+recovery with independent application validation. Phase A is frozen; the
+original 9,998/10,000 result remains the reported as-run denominator.
+
 ## Phase B — frequency and LEO-like dynamics
 
 These tests remain conducted and use the stable Phase A cadence.
 
-1. Static carrier-offset sweep in both directions to map acquisition and
-   demodulation margin independently of packet loss.
-2. Deterministic packet-to-packet frequency ramp that emulates a satellite pass
-   crossing zero Doppler. Payload truth records the commanded offset.
-3. Add controlled within-packet linear frequency drift in the SDR impairment
-   path, then compare an uncompensated decoder with a known-rate derotation.
-4. Sweep drift rate and initial offset separately. Report the largest region
-   with complete Header CRC, Payload CRC and hop-sequence validation.
+1. **B0 offline impairment harness.** Preserve an accepted cf32 capture and add
+   deterministic complex rotation in chunks, recording input/output SHA-256,
+   initial offset, drift rate and amplitude. A zero-impairment output must be
+   bit-exact before the harness is promoted.
+2. **B1 static CFO sweep.** Test 0, ±5, ±10, ±20, ±25, ±30 and ±40 kHz on the
+   same IQ. Use both signs and keep the same noise realization. Report hop
+   detection, Header CRC, Payload CRC, application bytes and estimated common
+   offset separately. The ±25 kHz neighborhood covers the approximate maximum
+   first-order Doppler magnitude of a 923 MHz LEO link; wider points measure
+   implementation margin rather than a specific orbit.
+3. **B2 within-packet drift sweep.** Apply linear rates 0, ±100, ±300, ±600 and
+   ±1,000 Hz/s with zero initial offset, then repeat selected rates at ±25 kHz.
+   Compare the current per-hop residual-CFO correction with a known-rate
+   derotation. Promote only after at least 100 independently captured packets
+   at each boundary point; repeated transformations of one packet characterize
+   algorithm behavior but are not an independent PER sample.
+4. **B3 pass trajectory replay.** Generate a time-indexed offset trajectory
+   from explicit altitude, closest approach and relative velocity, cross zero
+   Doppler once, and apply it continuously across multiple packets. Record the
+   commanded value at each packet start and the receiver estimate. Keep channel
+   dynamics separate from traffic scheduling in this first run.
+5. **B4 short-window scheduler.** Replay 30, 60 and 120 s visibility windows
+   using the measured 1.44 s airtime and A3 gap distribution. Compare immediate
+   continuous scheduling, guard-aware scheduling and bounded retransmission;
+   score delivered unique application bytes before window close, not packets
+   merely started before the deadline.
+6. **B5 live conducted CFO confirmation.** Without changing cabling, offset the
+   B210 center frequency at selected B1 pass/fail points and run bounded packet
+   counts. Label this as receiver mistuning, not true time-varying Doppler. It
+   confirms that the offline complex rotation did not hide a UHD/front-end
+   acquisition limitation.
 
 The common-offset removal already present in hop-sequence validation must not
 be mistaken for Doppler compensation: acquisition, GMSK demodulation and
 time-varying drift require separate evidence.
+
+Freeze the exact impairment formula and phase convention before collecting a
+waterfall. Do not tune thresholds on a point and then report that same point as
+an unseen validation set; use separate development and confirmation captures.
 
 ## Phase C — link margin and robustness
 

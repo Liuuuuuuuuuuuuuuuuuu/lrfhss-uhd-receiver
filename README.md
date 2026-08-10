@@ -60,7 +60,7 @@ flowchart LR
 | Board B | <code>/dev/ttyACM0</code> | path0 | 30 dB | RF A / RX2 | <code>--channel 0 --antenna RX2</code> |
 | Board A | <code>/dev/ttyACM1</code> | path1 | 20 + 10 dB | RF B / RX2 | <code>--channel 1 --antenna RX2</code> |
 
-Board B 已燒錄 autonomous random-profile firmware（每包隨機 hop ID、300–900 ms 隨機 gap）。Board A 可透過既有 bench serial protocol 做單次閉環；repository 同時可建立 A/B 兩份 fixed/random autonomous image，但不能只因 image 已產生就假設板上已燒錄該版本。
+Board B 已燒錄 autonomous random-profile firmware（每包隨機 hop ID、60–150 ms 隨機 gap）。Board A 可透過既有 bench serial protocol 做單次閉環；repository 同時可建立 A/B 兩份 fixed/random autonomous image，但不能只因 image 已產生就假設板上已燒錄該版本。
 
 ### 1.2 安全與法規
 
@@ -126,12 +126,12 @@ MCU 並沒有自行逐 bit 合成 RF waveform。<code>radio.transmit(payload, 32
 3. 建立下一個 32-byte payload。
 4. 呼叫 blocking <code>radio.transmit</code>。
 5. 只有 TX 成功時才增加 <code>tx_ok</code> 與 sequence。
-6. TX 結束後依 firmware profile 保留固定 500 ms，或 300–900 ms 均勻偽隨機 RF silence。
+6. TX 結束後依 firmware profile 保留固定 500 ms，或在該 image 編譯時指定的範圍內保留均勻偽隨機 RF silence；目前 Board B 為 60–150 ms。
 7. 重複 3–6。
 
 LR-FHSS PHY / RP002 沒有為「一般獨立新 uplink」規定單一固定 packet interval；應用排程、Class A receive windows、重傳 backoff、Regional Parameters 與所在地法規是不同層次的限制。LoRaWAN 的 1–3 秒隨機 <code>RETRANSMIT_TIMEOUT</code> 適用於特定 confirmed retransmission 流程，不能誤寫成所有 LR-FHSS 新封包的固定間隔。
 
-fixed profile 的 500 ms 與 random profile 的 300–900 ms 都是 conducted receiver 實驗參數。random 下限 300 ms 高於 packetizer 的 200 ms end-silence 加 60 ms post-guard，目的是先驗證不規則到達，而不把已知尚未支援的無間隙黏包混入同一實驗。未來追求最大化 LEO 上傳量時，仍需逐步降低下限並重做 packetizer、throughput 與碰撞測試。
+fixed profile 的 500 ms 與所有 random ranges 都只是 conducted receiver 實驗參數。測試先由 300–900 ms 開始，再依序推進至 250–500、220–400、180–350、150–300、120–240、90–180 與目前的 60–150 ms；packetizer end-silence 也由 200 ms 逐階降至 35 ms。每次縮短都以 TX counter、decode job 數、PHY/application checks 與 UHD health counters 判定，不能把某次成功直接外推成任意更短間隔皆可行。
 
 韌體啟用 10 秒 independent watchdog。Serial 115200 baud 僅是可選的診斷控制面：
 
@@ -257,7 +257,7 @@ LoRa Alliance RP002-1.0.5 定義 LR-FHSS 僅用於 uplink，標準 LoRaWAN profi
 | 32-byte 上層內容 | 自訂 LF/version/session/sequence/PRBS/CRC32C | LoRaWAN PHYPayload / MAC frame | 建立可觀測的 packet truth 與 corruption check |
 | LoRaWAN MAC | 無 | MHDR、FHDR、DevAddr、FCnt、FPort、MIC 等 | 現階段不讓 join、keys、network server 混入 PHY bring-up |
 | 安全性 | 無加密、無認證；CRC 只偵錯 | LoRaWAN network/application security | bench validation 不把 CRC 誤當 authentication |
-| Channel / duty rules | 固定 923.2 MHz；fixed 500 ms 或受控 random 150–900 ms gap profiles | 沒有通用固定新 uplink interval；依 MAC 流程、地區參數與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
+| Channel / duty rules | 固定 923.2 MHz；fixed 500 ms 或受控 random 60–900 ms gap profiles | 沒有通用固定新 uplink interval；依 MAC 流程、地區參數與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
 
 因此更精確的描述是：
 
@@ -378,7 +378,7 @@ receiver 分成 producer 與 decoder worker：
    <code>arg(x[n+4] * conj(x[n-4])) / 8</code>。
 5. 估計 metric 的 DC offset，以吸收 residual carrier frequency offset。
 6. Header 搜尋全部 16 個 sampling phases與兩種 GMSK polarity。
-7. Payload 依預測 fragment start，再做 ±8 個 demod samples 的 fine timing search，約 ±1.024 ms。
+7. Payload 依預測 fragment start，再做 ±8 個 demod samples 的 fine timing search，約 ±1.024 ms；每個 fragment 預設保留局部評分最高的 3 個候選。
 8. soft values 不先硬判 0/1，而是直接送入 Viterbi metric。
 
 這裡的 residual CFO 估計是每 hop 的局部修正；它不是完整 LEO Doppler tracker。現在的 hop-sequence check 會移除整包共同 frequency offset，但尚未建立隨時間變化的 Doppler rate model。
@@ -418,6 +418,12 @@ Header 解出後，decoder 用最後一個 Header replica 的 sync 再精修時�
 7. 最後 fragment 只取 Header 所推導的剩餘 bit 數。
 8. 依空中順序串接所有 fragments。
 
+局部 timing 評分結合 soft-bit cluster separation、guard-bit polarity 與偏離預測起點的幅度。正常路徑先取每個 fragment 的最高分 timing，組成一條完整 bitstream。若這條主要路徑的 payload CRC-16 失敗，decoder 才啟用有界的 CRC-aided list recovery：一次只將一個 fragment 換成第二或第三名 timing，重新做完整 deinterleave、depuncture 與 Viterbi，最多檢查 <code>1 + 7 * (3 - 1) = 15</code> 條完整路徑。備選路徑必須同時通過 PHY CRC-16 與六個 zero tail bits；若不只一條通過，選 Viterbi cost 最低者。
+
+這個選擇不讀取預期 sequence、PRBS、application CRC32C 或其他已知明文，因此不是用測試答案倒推 PHY bytes。stream JSONL 會記錄是否使用 recovery、嘗試候選數、被替換的 fragment、timing delta 與 primary CRC；summary 另外統計 recovery 次數。若設定 <code>--failure-dir</code>，通過 application validation 的 recovered IQ 也會以 <code>timing-recovered_*.cf32</code> 保留，供後續 primary/list A/B replay。<code>--payload-timing-list-size 1</code> 可關閉 fallback，重現 primary-only 結果；預設值為 3。
+
+CRC-aided selection 必須和一般單一路徑 CRC 檢查分開報告。若把額外 14 條路徑粗略視為互相獨立的隨機錯誤，僅以 16-bit CRC 計算的 union upper estimate 為 <code>14 / 65536 ≈ 2.14e-4</code>；這不是正式的獨立性證明。實際實驗還要求 convolutional tail、hop sequence，以及 recovery 後獨立的 application CRC32C/PRBS，但投稿時仍應公開 list size 與 recovery count，不能把 CRC-aided packet 無註記地當成 primary decode。
+
 接著反轉 transmitter processing：
 
 ~~~text
@@ -443,7 +449,7 @@ CRC-16 實作：
 - 對 32-byte whitened payload 計算。
 - 收到的 CRC 以 high byte、low byte 組成 16-bit value。
 
-CRC PASS 後，才對 32 payload bytes 做 LR-FHSS dewhitening。現有 MATLAB/C++ reference 的逆運算為：
+主要或有界備選路徑通過上述 PHY checks 後，才對 32 payload bytes 做 LR-FHSS dewhitening。現有 MATLAB/C++ reference 的逆運算為：
 
 1. 每個 whitened byte 先交換 high/low nibble。
 2. XOR 8-bit LFSR，初值 <code>0xFF</code>。
@@ -496,9 +502,9 @@ PER = lost / transmitted
 - UHD 從開始到結束保持 continuous streaming。
 - decoder 工作時，另一條執行路徑仍持續收 IQ。
 - 必須等完整約 1.41 秒 packet 結束。
-- packetizer 還需確認約 200 ms silence。
+- packetizer 還需確認設定的 silence；一般預設為 200 ms，目前 A3 profile 經驗證使用 35 ms。
 - 之後才執行 FFT、demod、FEC 與驗證。
-- 因此最小結構性 latency 約為 packet airtime + end-silence + decode time。
+- 因此最小結構性 latency 約為 packet airtime + configured end-silence + decode time。
 
 這對 LEO uplink 的意義是：發射排程可以接近連續，但接收端完整 packet confirmation 天生落後一個 packet。若未來要做 closed-loop rate adaptation 或 ARQ，必須把 propagation delay、packet airtime、decode latency 與短 pass window 一起納入，而不能假設 instant ACK。
 
@@ -537,6 +543,14 @@ B7 F8 00 C8 01 02 59 08 C9 23 9E 1A 32 C4 0F 2F
 ~~~
 
 <code>matlab_reference/</code> 保留原始演算法與相同 test vector，方便逐階段比較。
+
+若本機仍保留 2026-08-09 A3 長測的兩份 reject IQ，可用同一個目前 binary 做 primary-only / CRC-aided A/B replay：
+
+~~~bash
+bash scripts/replay_crc_aided_failures.sh
+~~~
+
+script 先以 <code>--payload-timing-list-size 1</code> 確認兩份 capture 仍分別得到原本的 CRC FAIL 與錯誤 bytes，再以預設 list size 3 要求 CRC、tail 與完整 32 bytes 全部符合紀錄。大型 IQ 不納入 Git；其 SHA-256 與原始位置記錄於 <code>validation/board-b-a3-qualification-10000.json</code>。
 
 ### 6.3 將 B210 attach 到 WSL2
 
@@ -637,6 +651,8 @@ trial controller 的時序是：
 10. SIGINT receiver，使其 flush queue 與寫出 summary/manifest。
 11. 比對 transmitted 與 received unique。
 
+trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄 dirty flag、實際執行 binary 的 SHA-256 與完整 command；Board STATUS 也保留 firmware build tag。dirty flag 不會自動判定失敗，但 publication-quality run 應使用乾淨 commit，避免 source revision 與 executable 無法對應。
+
 ## 7. 已完成的驗證
 
 詳細紀錄在 <code>VALIDATION.md</code> 與 <code>validation/</code>。
@@ -654,6 +670,8 @@ trial controller 的時序是：
 - Board B random-hop/random-gap regression：200 TX、200 decode attempts、200 unique valid、0 loss；涵蓋 161 個 hop IDs（觀測 5–382）與 304–898 ms gaps，payload/Header hop mismatch、PHY reject、TX/UHD/queue/application error 全為 0。紀錄於 <code>validation/board-b-random-hop-gap-200.json</code>。
 - tight random-gap packetizer sweep：200 ms threshold 在 250–500 與 220–400 ms gap 均為 100/100；降到 180–350 ms 時因 burst 合併僅 72/100。只把 receiver threshold 改成 150 ms 後恢復 100/100，進一步以 120 ms threshold 接收 150–300 ms gap 亦為 100/100（實測最短 153 ms）。所有成功組合均為 0 PHY reject、0 UHD/queue/application error；紀錄於 <code>validation/board-b-tight-gap-sweep.json</code>。
 - low-gap promotion：120–240/90 ms、90–180/60 ms、60–150/35 ms 三個短 gate 均為 200/200。A3 第一個 1,000 包長測因兩次 UHD overflow 集中遺失 5 包；同條件 256-frame replicate 與 512-frame A/B 均為 1000/1000、全錯誤計數為 0。負面結果、失敗 IQ 分類與吞吐比較完整保留於 <code>validation/board-b-low-gap-campaign.json</code>；後續長測預設 512 receive frames。
+- A3 10,000 包 qualification：10,000 TX、10,000 decode jobs、9,998 primary valid、2 payload-CRC rejects，as-run PER 0.02%；TX/UHD/queue/application errors 全為 0，384 個合法 hop IDs 全部被覆蓋。兩份 reject IQ 均保留，定位為單一 payload fragment 的局部 timing 誤選；有界 CRC-aided list decoder 離線精確恢復 2/2。原始線上結果仍報告為 9,998/10,000，不以離線結果回填；完整 hashes、byte 差異與方法限制在 <code>validation/board-b-a3-qualification-10000.json</code>。
+- 修正後 A3 live regression：1,000 TX / 1,000 unique valid，所有 system/application error 為 0；其中 sequence 13798 在線上實際啟用 CRC-aided timing recovery（fragment 3，+8 → 0），之後通過 PHY CRC、hop check 與獨立 CRC32C/PRBS。0/1,000 的 exact one-sided 95% upper bound 為 0.2991%，因此記為「未觀測到 loss」，不宣稱真實 PER 等於 0。
 
 Unit tests 覆蓋：
 
@@ -680,6 +698,7 @@ Unit tests 覆蓋：
 | <code>scripts/closed_loop_once.py</code> | 舊 bench-control firmware 的單包同步閉環 |
 | <code>scripts/run_autotx_trial.py</code> | bounded autonomous qualification |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |
+| <code>scripts/replay_crc_aided_failures.sh</code> | retained reject IQ 的 primary/list A/B regression |
 | <code>tests/test_vectors.cpp</code> | C++ unit vectors |
 | <code>VALIDATION.md</code> | 實測紀錄與已知問題 |
 | <code>validation/</code> | 精簡、可納入 Git 的 validation manifests |
@@ -691,7 +710,7 @@ Unit tests 覆蓋：
 ### 9.1 目前已知限制
 
 - decoder 預設 profile 綁定 <code>0x12AD101B / 488.28125 bit/s</code>；尚未做完整 runtime profile abstraction。
-- activity packetizer 假設 packet 間存在大於 200 ms 的 silence。
+- activity packetizer 假設 packet 間存在可觀測 silence，且 closing threshold 必須小於最短 gap；目前最緊實測配對為 60–150 ms gap / 35 ms threshold。
 - 同一 burst 目前只會形成單一 packet candidate track，不支援兩個同時重疊的 LR1121。
 - queue depth 是保護 UHD continuity 的 bounded resource；CPU 跟不上時會明確 drop job。
 - common CFO 與 per-hop residual CFO 已估計，但沒有 continuous Doppler trajectory / acceleration model。

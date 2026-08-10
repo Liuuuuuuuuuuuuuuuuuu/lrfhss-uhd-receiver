@@ -1,0 +1,170 @@
+{
+  "schema": "lrfhss-a3-qualification-analysis-v1",
+  "date_utc": "2026-08-09",
+  "board": "B",
+  "conducted_path": "path0 / 30 dB / RF A RX2",
+  "usrp_serial": "8000304",
+  "frequency_hz": 923200000,
+  "sample_rate": 2500000,
+  "rx_gain_db": 0.0,
+  "firmware_reported_build": "0a6862f_random_60",
+  "firmware_binary_sha256": "b77e90a9bad5d191f940c5d6047f50f0316930b0d2a7a0e81c54910f6f6b749c",
+  "receiver_source_commit_as_run": "e74ed02",
+  "profile": {
+    "random_hop_sequence_range_inclusive": [0, 383],
+    "random_gap_ms_inclusive": [60, 150],
+    "packetizer_end_silence_ms": 35,
+    "uhd_num_recv_frames": 512
+  },
+  "as_run_result": {
+    "timestamp_utc": "2026-08-09T23:02:10Z",
+    "session_id_hex": "76D5C265",
+    "expected_sequence_range": [3205, 13204],
+    "transmitted_packets": 10000,
+    "decode_attempts": 10000,
+    "phy_valid": 9998,
+    "phy_rejected": 2,
+    "received_unique_packets": 9998,
+    "missing_sequences": [4856, 9167],
+    "packet_error_rate": 0.0002,
+    "packet_error_rate_wilson_95_interval": [0.00005484892732085777, 0.0007289958440074673],
+    "decoder_failures": 0,
+    "application_failures": 0,
+    "duplicates": 0,
+    "dropped_decode_jobs": 0,
+    "tx_errors": 0,
+    "uhd_overflows": 0,
+    "uhd_timeouts": 0,
+    "actual_tx_window_sec": 15390.639725923538,
+    "receiver_elapsed_sec": 15396.7,
+    "received_samples": 38491440120,
+    "gross_app_goodput_bps": 166.237,
+    "observed_gap_ms": {
+      "min": 60,
+      "max": 150,
+      "mean": 104.78645729145829
+    },
+    "observed_hop_sequences": {
+      "unique": 384,
+      "min": 0,
+      "max": 383,
+      "consecutive_repeats": 24,
+      "payload_header_mismatches": 0
+    },
+    "result": "9998_of_10000_primary_decode; two retained payload-CRC rejects"
+  },
+  "failure_analysis": [
+    {
+      "sequence": 4856,
+      "window_start_sample": 6359143952,
+      "retained_iq": "outputs/qualification/board-b-20260809T230210Z-failures/phy_sample_6359143952.cf32",
+      "retained_iq_bytes": 30968384,
+      "retained_iq_sha256": "162b7978e17e7e641ad09577b91f02030238c0ace7497bd1e23c812b0f515af4",
+      "header_crc": {"received_hex": "55", "calculated_hex": "55", "pass": true},
+      "payload_crc_primary": {"received_hex": "81BE", "calculated_hex": "7576", "pass": false},
+      "hop_sequence": {"id": 98, "max_residual_hz": 76.2939, "pass": true},
+      "transmitter_truth": {"tx_tick_ms": 7968278, "gap_after_ms": 111},
+      "primary_payload_hex": "4C 46 02 42 76 D5 C2 75 45 C6 12 F8 00 79 96 16 00 62 00 6F 93 20 AD 64 57 01 AA 62 7B 40 A5 16",
+      "expected_payload_hex": "4C 46 02 42 76 D5 C2 65 00 00 12 F8 00 79 96 16 00 62 00 6F 93 20 AD 64 57 01 AA 62 7B 40 A5 16",
+      "primary_error": {"zero_based_byte_offsets": [7, 8, 9], "bit_errors": 8},
+      "crc_aided_recovery": {
+        "candidates_tried": 15,
+        "recovered_fragment_one_based": 6,
+        "primary_timing_adjust_samples": -8,
+        "recovered_timing_adjust_samples": 0,
+        "payload_crc_hex": "81BE",
+        "tail_zero_pass": true,
+        "exact_application_payload": true
+      }
+    },
+    {
+      "sequence": 9167,
+      "window_start_sample": 22946321936,
+      "retained_iq": "outputs/qualification/board-b-20260809T230210Z-failures/phy_sample_22946321936.cf32",
+      "retained_iq_bytes": 30958592,
+      "retained_iq_sha256": "cad23a847568f4a38ab4b902d43da3b34c4d53253ec409ea34dcb06458f9bc1b",
+      "header_crc": {"received_hex": "C3", "calculated_hex": "C3", "pass": true},
+      "payload_crc_primary": {"received_hex": "9119", "calculated_hex": "0932", "pass": false},
+      "hop_sequence": {"id": 133, "max_residual_hz": 61.0352, "pass": true},
+      "transmitter_truth": {"tx_tick_ms": 14646575, "gap_after_ms": 103},
+      "primary_payload_hex": "4C 46 02 42 76 D5 C2 65 00 00 23 CF 00 DF 7D 2F 00 D5 D4 6F 3C 9D 15 F8 5A 69 07 C9 03 71 98 BE",
+      "expected_payload_hex": "4C 46 02 42 76 D5 C2 65 00 00 23 CF 00 DF 7D 2F 00 85 00 67 3C 9D 15 F8 5A 69 07 C9 03 71 98 BE",
+      "primary_error": {"zero_based_byte_offsets": [17, 18, 19], "bit_errors": 7},
+      "crc_aided_recovery": {
+        "candidates_tried": 15,
+        "recovered_fragment_one_based": 1,
+        "primary_timing_adjust_samples": 8,
+        "recovered_timing_adjust_samples": 5,
+        "payload_crc_hex": "9119",
+        "tail_zero_pass": true,
+        "exact_application_payload": true
+      }
+    }
+  ],
+  "decoder_improvement": {
+    "source_commit": "9b28ff0",
+    "method": "Retain the three strongest local timing hypotheses per payload fragment. Decode the all-primary path first. Only after its CRC-16 failure, substitute one alternate fragment timing at a time, require CRC-16 and zero-tail success, and select the passing path with the lowest Viterbi cost.",
+    "maximum_complete_paths_for_current_7_fragment_packet": 15,
+    "selection_uses_application_truth": false,
+    "offline_replay_result": "2_of_2 exact recoveries",
+    "interpretation": "Both as-run rejects were local payload timing-selection errors. They were not packetizer merge/split events and were not associated with UHD overflow, timeout, queue drop, Header failure or hop-sequence failure.",
+    "reporting_constraint": "The original online result remains 9998/10000. Offline replay does not retroactively turn that execution into an online 10000/10000 run.",
+    "crc_selection_risk": "With at most 14 additional CRC-16 checks, 14/65536 (about 2.14e-4) is a loose union estimate under an unproven independent-random-error assumption. Recovery also requires zero tail; accepted autotx packets subsequently require hop validation, application CRC32C and deterministic PRBS. List size and recovery count must still be reported."
+  },
+  "live_post_fix_regression": {
+    "timestamp_utc": "2026-08-10T03:33:26Z",
+    "receiver_source_commit": "9b28ff0",
+    "receiver_source_clean_at_launch": true,
+    "receiver_binary_sha256": "21fac3e6aeee694df8571ecd29431c7832ba1d72c56c7a90e515abb8e4d4fc89",
+    "session_id_hex": "76D5C265",
+    "sequence_range": [13205, 14204],
+    "transmitted_packets": 1000,
+    "decode_attempts": 1000,
+    "received_unique_packets": 1000,
+    "packet_error_rate": 0.0,
+    "zero_error_exact_one_sided_95_upper_bound": 0.0029912495450953314,
+    "crc_aided_timing_recoveries": 1,
+    "recovery_event": {
+      "sequence": 13798,
+      "window_start_sample": 2284189200,
+      "hop_sequence": 267,
+      "gap_after_ms": 65,
+      "candidates_tried": 15,
+      "recovered_fragment_one_based": 3,
+      "primary_timing_adjust_samples": 8,
+      "recovered_timing_adjust_samples": 0,
+      "hop_max_residual_hz": 68.6646,
+      "phy_crc16_pass": true,
+      "payload_header_hop_match": true,
+      "application_crc32c_and_prbs_pass": true
+    },
+    "unique_hop_sequences": 362,
+    "observed_hop_sequence_range": [0, 383],
+    "observed_gap_ms": {"min": 60, "max": 150, "mean": 104.272},
+    "system_error_counts": {"tx": 0, "decode": 0, "phy_reject": 0, "uhd_overflow": 0, "uhd_timeout": 0, "queue_drop": 0, "application": 0, "duplicate": 0},
+    "actual_tx_window_sec": 1538.4579184055328,
+    "receiver_elapsed_sec": 1544.48,
+    "gross_app_goodput_bps": 165.752,
+    "interpretation": "The new path was exercised online: one packet required CRC-aided timing selection and then passed independent hop and application validation. The run establishes no observed loss in 1000 trials; its zero-error upper bound is reported rather than claiming zero true PER.",
+    "source_artifacts": [
+      {"path": "outputs/qualification/board-b-20260810T033326Z.manifest.json", "sha256": "8583da37a1e88e4a63d6af8e93bf8ad9fb0dfd5e1302832ed6c8940429f20b8a"},
+      {"path": "outputs/qualification/board-b-20260810T033326Z.jsonl", "sha256": "ccc88eb5252a3d984c0246f788e191b646f4ecbc26d6fb5a486386a612bb98c8"},
+      {"path": "outputs/qualification/board-b-20260810T033326Z.log", "sha256": "7084efa151b454f1bd5c30b52fb09056193377c01fce94886280a9aa405af326"}
+    ]
+  },
+  "source_artifacts": [
+    {
+      "path": "outputs/qualification/board-b-20260809T230210Z.manifest.json",
+      "sha256": "4119904b7b3154ebb713816760b374577147f81587150afcd3a52c4d2331f1d7"
+    },
+    {
+      "path": "outputs/qualification/board-b-20260809T230210Z.jsonl",
+      "sha256": "f0395a0279f57750ef6999ce835accefb68bd1dffca94bcfa7341a8de8c5e005"
+    },
+    {
+      "path": "outputs/qualification/board-b-20260809T230210Z.log",
+      "sha256": "8a10cb64c602b824b650afa07de6cded8773ffd06abddeae25478955580ecc18"
+    }
+  ],
+  "large_artifacts_committed_to_git": false
+}

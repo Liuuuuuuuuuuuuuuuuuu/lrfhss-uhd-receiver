@@ -297,6 +297,109 @@ the clean 1000-packet runs was 165.6 bit/s. Reducing average scheduled silence
 from roughly 225 ms to 105 ms improved gross goodput by only about 9%; the
 approximately 1.44 s packet airtime is now the dominant throughput term.
 
-The next promotion gate is therefore a 10,000-packet A3 run with 512 UHD receive
-frames. Further gap reduction is deferred until that transport-stability run is
-classified.
+The next promotion gate was therefore a 10,000-packet A3 run with 512 UHD
+receive frames. Further gap reduction was deferred until that transport-
+stability run was classified; its result follows.
+
+## A3 10,000-packet qualification and retained-IQ diagnosis
+
+The A3 promotion gate ran on Board B over path0 / 30 dB / RF A RX2 with the
+same 60–150 ms random gap, per-packet random hop ID, 35 ms packetizer closing
+threshold and 512 UHD receive frames. The receiver source was commit `e74ed02`.
+The transmitter completed sequences 3205 through 13204 with zero radio error.
+The complete curated record, artifact hashes and byte-level replay evidence are
+in `validation/board-b-a3-qualification-10000.json`.
+
+- transmitted packets / decode jobs: 10,000 / 10,000
+- primary-decoder valid unique: 9,998
+- PHY rejects / missing sequences: 2 / 4856, 9167
+- as-run PER: 2/10,000 = 0.02%; Wilson 95% interval 0.0055–0.0729%
+- decoder exceptions / application failures / duplicates: 0 / 0 / 0
+- UHD overflow / timeout / queue drop: 0 / 0 / 0
+- observed hop IDs: all 384 valid values, range 0–383
+- payload/Header hop mismatches: 0
+- observed scheduled gaps: 60–150 ms, mean 104.786 ms
+- TX window / receiver elapsed: 15,390.640 / 15,396.7 s
+- gross 32-byte application goodput: 166.237 bit/s
+
+The Wilson interval is a descriptive packet-level Bernoulli interval under a
+stationary/independence approximation; it does not model correlated USB events
+or deterministic decoder defects and is not presented as a universal link PER.
+
+This result closes the packetizer and transport questions separately from the
+two decoder rejects. Exactly one decode job was emitted per transmission, both
+failure windows have a normal single-packet size, and no sample-stream or queue
+health counter changed. Both rejected jobs passed Header CRC and hop-sequence
+validation but failed payload CRC, so neither is consistent with the earlier
+multi-packet merge or UHD-overflow signatures.
+
+| Missing sequence | IQ start sample | Header CRC | Primary payload CRC RX/calc | Hop result | Primary byte errors |
+|---:|---:|---|---|---|---|
+| 4856 | 6,359,143,952 | 0x55 PASS | 0x81BE / 0x7576 FAIL | ID 98, 76.3 Hz residual, PASS | offsets 7–9; 8 bits |
+| 9167 | 22,946,321,936 | 0xC3 PASS | 0x9119 / 0x0932 FAIL | ID 133, 61.0 Hz residual, PASS | offsets 17–19; 7 bits |
+
+The original payload demodulator selected one timing phase independently for
+each of the seven payload fragments, using local soft-cluster and guard-bit
+quality. Retained-IQ replay showed that a lower-ranked local timing hypothesis
+was globally correct in fragment 6 of sequence 4856 (`-8` to `0` decimated
+samples) and fragment 1 of sequence 9167 (`+8` to `+5`). All other fragments
+remained on their original timing. This tightly localizes the defect to timing
+hypothesis selection rather than Header parsing, hopping, packet boundaries or
+transport.
+
+Commit `9b28ff0` adds a bounded CRC-aided timing list. It retains the three
+strongest local timing hypotheses per fragment, decodes the all-primary path
+first, and only on payload-CRC failure substitutes one alternate fragment at a
+time. For the current seven-fragment packet this is at most 15 complete paths.
+A fallback must satisfy both LR-FHSS CRC-16 and the six zero tail bits; the
+lowest-cost passing Viterbi path is selected. Application sequence, PRBS and
+CRC32C are not used to select the PHY path and remain independent downstream
+checks.
+
+The reproducible local A/B command is:
+
+~~~bash
+bash scripts/replay_crc_aided_failures.sh
+~~~
+
+The script first sets list size 1 and verifies the two original CRC failures
+and erroneous byte strings, then uses the default list size 3 and requires both
+exact 32-byte payloads. Replay recovered 2/2. The two large cf32 files are not
+committed; their sizes and SHA-256 values are in the curated JSON.
+
+This replay does **not** retroactively change the executed qualification to
+10,000/10,000. The defensible statement is: the online primary decoder produced
+9,998/10,000, two retained rejects were fully diagnosed, and the modified
+decoder recovered both offline. CRC-aided selection also changes the false-
+accept analysis. Fourteen additional CRC-16 checks give a loose union estimate
+of 14/65,536 (about 2.14e-4) only under an unproven independent-random-error
+assumption. The tail requirement and independent autotx CRC32C/PRBS checks are
+additional safeguards, but publication results must still report list size and
+the number of recovered packets explicitly.
+
+### Fresh live regression of the modified decoder
+
+A new 1,000-packet conducted run then used receiver commit `9b28ff0`, the same
+A3 transmitter/profile and a clean source tree at launch. Sequences 13205
+through 14204 were transmitted and received with no loss:
+
+- 1,000 TX / 1,000 decode attempts / 1,000 unique valid
+- 0 PHY reject, decoder exception, duplicate or application failure
+- 0 TX error, UHD overflow/timeout or decode-queue drop
+- 362 unique hop IDs observed across the full 0–383 range
+- observed gaps 60–150 ms, mean 104.272 ms
+- TX window 1,538.458 s; receiver elapsed 1,544.48 s
+- gross application goodput 165.752 bit/s
+
+Crucially, this run exercised rather than merely bypassed the new path.
+Sequence 13798 selected a CRC-aided alternate in payload fragment 3, changing
+the timing adjustment from `+8` to `0` decimated samples after 15 complete-path
+attempts. It then passed payload CRC-16, hop ID 267 with 68.7 Hz maximum
+residual, payload/Header hop agreement, and the independent application
+CRC32C/PRBS checks. All other 999 packets used their primary timing path.
+
+The observed regression PER is 0/1,000. The exact one-sided 95% upper bound for
+a zero-error binomial sample is 0.2991%, so this run is evidence of no detected
+regression, not proof that the true error probability is zero. Together with
+the retained-IQ 2/2 replay, it verifies both normal and recovery paths while
+keeping the original 10,000-packet as-run result unchanged.
