@@ -445,3 +445,22 @@ is not a LoRaWAN MAC frame. These are successful RP002 waveform-conformant
 conducted tests at the established 923.2 MHz bench frequency, not AS923
 regional or end-to-end LoRaWAN compliance. Curated parameters, hashes and
 artifact paths are in `validation/board-b-rp002-waveform-smoke.json`.
+
+### Clean-commit 100-packet qualification
+
+After committing and pushing the implementation as `891f3e3`, both firmware
+images were rebuilt without a dirty suffix and tested for 100 packets. CR 2/3
+passed 100/100 in a 199.914 s TX window, covering 89 hop IDs over 0–381. CR 1/3
+passed 100/100 in 308.262 s, covering 92 hop IDs and the full observed 0–383
+range. Both had zero PHY reject, list recovery, TX/UHD/queue/application error,
+duplicate or internal sequence gap. The exact one-sided 95% upper bound from
+zero observed errors in 100 trials is 2.9513% for each profile; zero observed
+errors must not be reported as a true PER of exactly zero.
+
+At this strong conducted signal level the trials do not distinguish coding
+gain, but they do measure its cost. CR 1/3 required 1.542 times the TX window;
+the measured gross application goodput was 124.313 bit/s for CR 2/3 versus
+81.456 bit/s for CR 1/3. The next discriminating experiment should therefore
+compare PER/goodput under controlled attenuation and Doppler, rather than
+merely accumulating more high-SNR packets. Full hashes and manifests are in
+`validation/board-b-rp002-waveform-qualification-100.json`.

@@ -688,6 +688,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - 修正後 A3 live regression：1,000 TX / 1,000 unique valid，所有 system/application error 為 0；其中 sequence 13798 在線上實際啟用 CRC-aided timing recovery（fragment 3，+8 → 0），之後通過 PHY CRC、hop check 與獨立 CRC32C/PRBS。0/1,000 的 exact one-sided 95% upper bound 為 0.2991%，因此記為「未觀測到 loss」，不宣稱真實 PER 等於 0。
 - manifest v2 provenance smoke：一輪 100/100 正確標出刻意存在的 dirty tree，修正 ignore 規則後另一輪 20/20 正確標為 clean，兩者都記錄 commit、binary SHA、firmware build、完整 command 與 list size；它們只驗證證據管線，不併入主要 PER。
 - RP002 waveform smoke（2026-08-10）：CR 2/3 + 2 Headers 與 CR 1/3 + 3 Headers 各完成 20 TX / 20 unique realtime decode；兩輪均為 0 PHY reject、0 application error、0 UHD overflow/timeout、0 queue drop、0 CRC-aided recovery，並驗證 <code>0x2C0F7995</code>、BW code 8、Ngrid 60 與 per-packet random hop。紀錄於 <code>validation/board-b-rp002-waveform-smoke.json</code>；這是 923.2 MHz conducted waveform test，不是 AS923 regional compliance。
+- RP002 clean qualification：由乾淨 commit <code>891f3e3</code> 重建後，CR 2/3 與 CR 1/3 各通過 100/100，兩輪所有 PHY/system/application 錯誤計數均為 0。CR 2/3 的 100-packet TX window 為 199.914 秒、gross goodput 124.313 bit/s；CR 1/3 為 308.262 秒、81.456 bit/s。高 SNR 下尚未量出 coding-gain 差異，但已量出 1.542 倍 TX-window 成本；紀錄於 <code>validation/board-b-rp002-waveform-qualification-100.json</code>。
 
 Unit tests 覆蓋：
 
