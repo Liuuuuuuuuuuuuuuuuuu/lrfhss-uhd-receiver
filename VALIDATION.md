@@ -550,14 +550,15 @@ RP002 does not prescribe an SDR sample rate. Three rates were checked against
 both B210 hardware clocking and the receiver's integer decimator. At 2.5 MS/s,
 UHD selected a 40 MHz master clock (ratio 16); this rate already passed the
 100-packet CR 2/3 qualification. At 4 MS/s UHD selected 32 MHz (ratio 8), and
-at 5 MS/s it selected 40 MHz (ratio 8). Both higher rates completed a clean-
-commit one-packet CR 2/3 closed loop with no overflow or decode error.
+at 5 MS/s it selected 40 MHz (ratio 8). Both higher rates completed clean-
+commit 20-packet CR 2/3 closed loops with no loss, overflow, timeout, queue
+drop, PHY reject or application error.
 
 Relative to 488.28125 bit/s, the three rates provide exactly 5120, 8192 and
 10240 raw samples/bit. Integer decimation by 320, 512 and 640 therefore reaches
 the same 7812.5 S/s / 16 samples-per-bit decoder grid. This confirms the design
 rule, but does not promote the higher rates: their wider digital margin costs
-more USB bandwidth, memory and FFT work, and they have only smoke evidence.
+more USB bandwidth, memory and FFT work, and they have only 20-packet evidence.
 2.5 MS/s remains the default until 4/5 MS/s complete long transport and
 packetizer qualifications. Details and manifest hashes are in
 `validation/board-b-sample-rate-smoke.json`.

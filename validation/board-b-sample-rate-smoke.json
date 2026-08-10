@@ -8,7 +8,7 @@
   "occupied_hopping_bandwidth_hz": 1523400,
   "raw_modulation_bit_rate_hz": 488.28125,
   "decoder_target_samples_per_bit": 16,
-  "receiver_source_commit": "6fef0528dbc4f7216d956738b23276d7bf39f750",
+  "receiver_source_commit": "e4ec9842dfa743cb96ac5f2d67950072e4de0aac",
   "receiver_source_dirty": false,
   "receiver_binary_sha256": "5ebe5a0f054b37037357d7f0a7923171bf8147ae38455da32f8f54a1e0d8e2b3",
   "rates": [
@@ -33,12 +33,12 @@
       "raw_samples_per_bit": 8192,
       "decoder_decimation_ratio": 512,
       "per_side_digital_bandwidth_margin_hz": 1238300,
-      "evidence": "clean-commit one-packet smoke",
-      "transmitted_packets": 1,
-      "received_unique_packets": 1,
+      "evidence": "clean-commit 20-packet smoke",
+      "transmitted_packets": 20,
+      "received_unique_packets": 20,
       "uhd_overflows": 0,
       "dropped_decode_jobs": 0,
-      "manifest_sha256": "786e0057ccd67cd15f477e0ec4a126b3025031c471031dd29d2986cc7943afa5"
+      "manifest_sha256": "8b04a528e53ebba90124338006c80b6470dfba8db1de83a39ad2ef529e670838"
     },
     {
       "sample_rate_hz": 5000000,
@@ -47,20 +47,20 @@
       "raw_samples_per_bit": 10240,
       "decoder_decimation_ratio": 640,
       "per_side_digital_bandwidth_margin_hz": 1738300,
-      "evidence": "clean-commit one-packet smoke",
-      "transmitted_packets": 1,
-      "received_unique_packets": 1,
+      "evidence": "clean-commit 20-packet smoke",
+      "transmitted_packets": 20,
+      "received_unique_packets": 20,
       "uhd_overflows": 0,
       "dropped_decode_jobs": 0,
-      "manifest_sha256": "ddbaaf37b46ad0ee2a6c128246669a8c05857f406e4acbdd375c80a4d51527b7"
+      "manifest_sha256": "91636691a3da3b79604de978acc51a5f25a902bd9b944f87b2878a367108fa35"
     }
   ],
   "interpretation": {
     "standard_scope": "RP002 defines waveform timing and bandwidth, not the SDR ADC/sample rate",
     "clocking_rule": "Choose a UHD-supported master clock/sample-rate integer ratio and an integer sample-rate/(488.28125*16) decoder decimation ratio",
     "default_choice": "2.5 MS/s remains preferred because it has a 100-packet clean qualification and the lowest USB/CPU load",
-    "higher_rate_status": "4 and 5 MS/s increase occupied-bandwidth/filter/Doppler margin but currently have only one-packet smoke evidence",
+    "higher_rate_status": "4 and 5 MS/s increase occupied-bandwidth/filter/Doppler margin and each passed a 20-packet smoke, but not a long qualification",
     "promotion_gate": "Run long transport and packetizer qualifications before changing the default"
   },
-  "qualification_status": "2p5m_qualified_4m_and_5m_smoke_pass"
+  "qualification_status": "2p5m_qualified_4m_and_5m_20_packet_smokes_pass"
 }
