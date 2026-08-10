@@ -637,7 +637,13 @@ double refine_header_start(const std::vector<Sample>& iq, const Hop& hop, const 
     return best_start;
 }
 
-std::pair<std::vector<double>, FragmentInfo> demod_payload_fragment(
+struct PayloadTimingCandidate {
+    std::vector<double> soft;
+    FragmentInfo info;
+    double score = -std::numeric_limits<double>::infinity();
+};
+
+std::vector<PayloadTimingCandidate> demod_payload_fragment_candidates(
     const std::vector<Sample>& iq, const Hop& hop, double expected_start,
     const Config& cfg, int polarity) {
     const auto [i0, i1] = time_window(iq, expected_start - cfg.payload_pad_sec,
@@ -646,9 +652,7 @@ std::pair<std::vector<double>, FragmentInfo> demod_payload_fragment(
     const double first_input_time = i0 / cfg.sample_rate;
     const double predicted_center = (expected_start + 0.5 / cfg.bit_rate - first_input_time) *
                                     demod.sample_rate;
-    double best_score = -std::numeric_limits<double>::infinity();
-    std::vector<double> best_soft;
-    FragmentInfo info;
+    std::vector<PayloadTimingCandidate> candidates;
     for (int delta = -cfg.payload_timing_search_samples; delta <= cfg.payload_timing_search_samples; ++delta) {
         std::vector<double> values(cfg.payload_fragment_bits);
         bool valid = true;
@@ -678,18 +682,23 @@ std::pair<std::vector<double>, FragmentInfo> demod_payload_fragment(
         const double quality = amplitude / (median(deviations) + 1e-6);
         const double guard_penalty = soft[1] > 0 ? 50.0 : 0.0;
         const double score = quality - guard_penalty - 0.01 * std::abs(delta);
-        if (score > best_score) {
-            best_score = score;
-            best_soft = std::move(soft);
-            info.timing_adjust_samples = delta;
-            info.residual_cfo_hz = offset * demod.sample_rate / (2.0 * kPi);
-            info.quality = quality;
-            info.guard1_soft = best_soft[0];
-            info.guard2_soft = best_soft[1];
-        }
+        PayloadTimingCandidate candidate;
+        candidate.soft = std::move(soft);
+        candidate.info.timing_adjust_samples = delta;
+        candidate.info.residual_cfo_hz = offset * demod.sample_rate / (2.0 * kPi);
+        candidate.info.quality = quality;
+        candidate.info.guard1_soft = candidate.soft[0];
+        candidate.info.guard2_soft = candidate.soft[1];
+        candidate.score = score;
+        candidates.push_back(std::move(candidate));
     }
-    if (best_soft.empty()) throw std::runtime_error("could not recover payload fragment timing");
-    return {best_soft, info};
+    if (candidates.empty()) throw std::runtime_error("could not recover payload fragment timing");
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+        return a.score > b.score;
+    });
+    const auto keep = static_cast<std::size_t>(std::max(1, cfg.payload_timing_list_size));
+    if (candidates.size() > keep) candidates.resize(keep);
+    return candidates;
 }
 
 Payload decode_payload(const std::vector<Sample>& iq, const std::vector<Hop>& hops,
@@ -723,42 +732,103 @@ Payload decode_payload(const std::vector<Sample>& iq, const std::vector<Hop>& ho
     }
     if (remaining != 0) throw std::runtime_error("could not distribute payload bits among fragments");
 
-    std::vector<double> physical(static_cast<std::size_t>(payload.punctured_bits));
-    std::size_t write = 0;
+    std::vector<std::vector<PayloadTimingCandidate>> fragment_candidates;
+    fragment_candidates.reserve(payload_rows.size());
     for (std::size_t k = 0; k < payload_rows.size(); ++k) {
         const auto& hop = hops[payload_rows[k]];
         const double expected = payload.first_payload_start + k * cfg.payload_duration();
-        auto [soft, info] = demod_payload_fragment(iq, hop, expected, cfg, header.demod_polarity);
         const int width = payload.fragment_widths[k];
-        std::copy_n(soft.begin() + 2, width, physical.begin() + static_cast<std::ptrdiff_t>(write));
-        write += static_cast<std::size_t>(width);
-        info.fragment = static_cast<int>(k + 1);
-        info.detected_hop = hop.number;
-        info.expected_start = expected;
-        info.rf_mhz = (cfg.center_frequency + hop.frequency_offset_hz) / 1e6;
-        info.coded_bits = width;
-        payload.fragments.push_back(info);
+        auto candidates = demod_payload_fragment_candidates(
+            iq, hop, expected, cfg, header.demod_polarity);
+        for (auto& candidate : candidates) {
+            candidate.info.fragment = static_cast<int>(k + 1);
+            candidate.info.detected_hop = hop.number;
+            candidate.info.expected_start = expected;
+            candidate.info.rf_mhz = (cfg.center_frequency + hop.frequency_offset_hz) / 1e6;
+            candidate.info.coded_bits = width;
+        }
+        fragment_candidates.push_back(std::move(candidates));
     }
 
-    const auto positions = payload_interleaver_positions(physical.size());
-    std::vector<double> punctured(physical.size());
-    for (std::size_t transmitted = 0; transmitted < physical.size(); ++transmitted) {
-        punctured[positions[transmitted]] = physical[transmitted];
+    const auto decode_selection = [&](const std::vector<std::size_t>& selection) {
+        Payload candidate = payload;
+        candidate.fragments.clear();
+        std::vector<double> physical(static_cast<std::size_t>(candidate.punctured_bits));
+        std::size_t write = 0;
+        for (std::size_t k = 0; k < fragment_candidates.size(); ++k) {
+            const auto& timing = fragment_candidates[k].at(selection[k]);
+            const int width = candidate.fragment_widths[k];
+            std::copy_n(timing.soft.begin() + 2, width,
+                        physical.begin() + static_cast<std::ptrdiff_t>(write));
+            write += static_cast<std::size_t>(width);
+            candidate.fragments.push_back(timing.info);
+        }
+
+        const auto positions = payload_interleaver_positions(physical.size());
+        std::vector<double> punctured(physical.size());
+        for (std::size_t transmitted = 0; transmitted < physical.size(); ++transmitted) {
+            punctured[positions[transmitted]] = physical[transmitted];
+        }
+        std::vector<double> depunctured(static_cast<std::size_t>(candidate.base_encoded_bits));
+        std::size_t read = 0;
+        for (std::size_t i = 0; i < keep.size(); ++i) {
+            if (keep[i]) depunctured[i] = punctured[read++];
+        }
+        const auto viterbi = viterbi_payload(depunctured, keep);
+        candidate.viterbi_cost = viterbi.cost;
+        candidate.tail_zero_pass = viterbi.tail_zero;
+        const auto coded_bytes = bits_to_bytes(
+            viterbi.bits, static_cast<std::size_t>((header.payload_length + 2) * 8));
+        candidate.whitened_bytes.assign(
+            coded_bytes.begin(), coded_bytes.begin() + header.payload_length);
+        candidate.crc_received = static_cast<std::uint16_t>(
+            (coded_bytes[header.payload_length] << 8U) |
+            coded_bytes[header.payload_length + 1]);
+        candidate.crc_calculated = crc16(candidate.whitened_bytes);
+        candidate.crc_pass = candidate.crc_received == candidate.crc_calculated;
+        candidate.bytes = dewhiten(candidate.whitened_bytes);
+        return candidate;
+    };
+
+    std::vector<std::size_t> selection(fragment_candidates.size(), 0);
+    auto primary = decode_selection(selection);
+    if (primary.crc_pass) return primary;
+
+    int tried = 1;
+    std::optional<Payload> recovered;
+    for (std::size_t fragment = 0; fragment < fragment_candidates.size(); ++fragment) {
+        for (std::size_t alternative = 1;
+             alternative < fragment_candidates[fragment].size(); ++alternative) {
+            selection[fragment] = alternative;
+            auto candidate = decode_selection(selection);
+            ++tried;
+            // A fallback must satisfy both independent PHY invariants.  CRC-16
+            // alone is not enough to select a lower-ranked timing hypothesis.
+            if (candidate.crc_pass && candidate.tail_zero_pass &&
+                (!recovered || candidate.viterbi_cost < recovered->viterbi_cost)) {
+                recovered = std::move(candidate);
+            }
+        }
+        selection[fragment] = 0;
     }
-    std::vector<double> depunctured(static_cast<std::size_t>(payload.base_encoded_bits));
-    std::size_t read = 0;
-    for (std::size_t i = 0; i < keep.size(); ++i) if (keep[i]) depunctured[i] = punctured[read++];
-    const auto viterbi = viterbi_payload(depunctured, keep);
-    payload.viterbi_cost = viterbi.cost;
-    payload.tail_zero_pass = viterbi.tail_zero;
-    const auto coded_bytes = bits_to_bytes(viterbi.bits, static_cast<std::size_t>((header.payload_length + 2) * 8));
-    payload.whitened_bytes.assign(coded_bytes.begin(), coded_bytes.begin() + header.payload_length);
-    payload.crc_received = static_cast<std::uint16_t>((coded_bytes[header.payload_length] << 8U) |
-                                                      coded_bytes[header.payload_length + 1]);
-    payload.crc_calculated = crc16(payload.whitened_bytes);
-    payload.crc_pass = payload.crc_received == payload.crc_calculated;
-    payload.bytes = dewhiten(payload.whitened_bytes);
-    return payload;
+    if (recovered) {
+        recovered->crc_aided_timing_recovery = true;
+        recovered->timing_candidates_tried = tried;
+        for (std::size_t k = 0; k < recovered->fragments.size(); ++k) {
+            if (recovered->fragments[k].timing_adjust_samples !=
+                primary.fragments[k].timing_adjust_samples) {
+                recovered->recovered_fragment = static_cast<int>(k + 1);
+                recovered->primary_timing_adjust_samples =
+                    primary.fragments[k].timing_adjust_samples;
+                recovered->recovered_timing_adjust_samples =
+                    recovered->fragments[k].timing_adjust_samples;
+                break;
+            }
+        }
+        return *recovered;
+    }
+    primary.timing_candidates_tried = tried;
+    return primary;
 }
 
 struct HopTheory {

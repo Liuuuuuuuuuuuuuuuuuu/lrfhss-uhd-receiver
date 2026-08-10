@@ -140,6 +140,15 @@ void print_result(const lrfhss::DecodeResult& result) {
               << "Payload CRC-16     : " << (payload.crc_pass ? "PASS" : "FAIL")
               << " (RX=0x" << std::hex << std::setw(4) << std::setfill('0') << payload.crc_received
               << ", calc=0x" << std::setw(4) << payload.crc_calculated << std::dec << ")\n"
+              << "Payload timing     : "
+              << (payload.crc_aided_timing_recovery ? "CRC-aided recovery" : "primary")
+              << " (candidates tried " << payload.timing_candidates_tried;
+    if (payload.crc_aided_timing_recovery) {
+        std::cout << ", fragment " << payload.recovered_fragment
+                  << ", delta " << payload.primary_timing_adjust_samples
+                  << " -> " << payload.recovered_timing_adjust_samples;
+    }
+    std::cout << ")\n"
               << "Hop sequence       : " << (result.hop_sequence.pass ? "PASS" : "FAIL")
               << " (max residual " << std::fixed << std::setprecision(1)
               << result.hop_sequence.max_abs_residual_hz << " Hz)\n"
@@ -246,6 +255,14 @@ class StreamVerifier {
             if (app.has_tx_profile) {
                 std::cout << " gap_after_ms=" << app.gap_after_ms;
             }
+            if (decoded.payload.crc_aided_timing_recovery) {
+                ++crc_aided_recoveries_;
+                std::cout << " timing_recovery=crc_aided"
+                          << " timing_candidates=" << decoded.payload.timing_candidates_tried
+                          << " recovered_fragment=" << decoded.payload.recovered_fragment
+                          << " timing_delta=" << decoded.payload.primary_timing_adjust_samples
+                          << "->" << decoded.payload.recovered_timing_adjust_samples;
+            }
             std::cout << " sample_time=" << std::fixed << std::setprecision(3) << sample_time << "s"
                       << " hop_residual=" << std::setprecision(1)
                       << decoded.hop_sequence.max_abs_residual_hz << "Hz\n";
@@ -264,6 +281,19 @@ class StreamVerifier {
                 }
                 json_
                       << ",\"payload_crc16\":true,\"application_crc32c\":true"
+                      << ",\"crc_aided_timing_recovery\":"
+                      << (decoded.payload.crc_aided_timing_recovery ? "true" : "false")
+                      << ",\"timing_candidates_tried\":"
+                      << decoded.payload.timing_candidates_tried;
+                if (decoded.payload.crc_aided_timing_recovery) {
+                    json_ << ",\"recovered_fragment\":"
+                          << decoded.payload.recovered_fragment
+                          << ",\"primary_timing_adjust_samples\":"
+                          << decoded.payload.primary_timing_adjust_samples
+                          << ",\"recovered_timing_adjust_samples\":"
+                          << decoded.payload.recovered_timing_adjust_samples;
+                }
+                json_
                       << ",\"hop_residual_hz\":" << decoded.hop_sequence.max_abs_residual_hz
                       << "}\n" << std::flush;
             }
@@ -301,6 +331,7 @@ class StreamVerifier {
                   << "decode attempts/failures : " << decode_attempts_ << " / " << decode_failures_ << '\n'
                   << "PHY valid                : " << phy_valid_ << '\n'
                   << "PHY rejected             : " << phy_failures_ << '\n'
+                  << "CRC-aided timing recovery: " << crc_aided_recoveries_ << '\n'
                   << "application valid unique : " << unique_packets_ << '\n'
                   << "duplicates               : " << duplicates_ << '\n'
                   << "application failures     : " << application_failures_ << '\n'
@@ -317,6 +348,7 @@ class StreamVerifier {
                   << ",\"decode_failures\":" << decode_failures_
                   << ",\"phy_valid\":" << phy_valid_
                   << ",\"phy_rejected\":" << phy_failures_
+                  << ",\"crc_aided_timing_recoveries\":" << crc_aided_recoveries_
                   << ",\"unique_packets\":" << unique_packets_
                   << ",\"duplicates\":" << duplicates_
                   << ",\"application_failures\":" << application_failures_
@@ -345,6 +377,7 @@ class StreamVerifier {
     std::uint64_t decode_failures_ = 0;
     std::uint64_t phy_failures_ = 0;
     std::uint64_t phy_valid_ = 0;
+    std::uint64_t crc_aided_recoveries_ = 0;
     std::uint64_t application_failures_ = 0;
     std::uint64_t unique_packets_ = 0;
     std::uint64_t duplicates_ = 0;

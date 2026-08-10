@@ -31,6 +31,8 @@ struct Config {
     double min_sync_correlation = 0.35;
     double payload_pad_sec = 0.010;
     int payload_timing_search_samples = 8;
+    // Keep the strongest local timing hypotheses for CRC-aided fallback.
+    int payload_timing_list_size = 3;
     int sync_physical_start_bit = 43; // MATLAB's one-based value
     double hop_sequence_tolerance_hz = 1000.0;
 
@@ -110,6 +112,11 @@ struct Payload {
     std::uint16_t crc_calculated = 0;
     double viterbi_cost = 0;
     bool tail_zero_pass = false;
+    bool crc_aided_timing_recovery = false;
+    int timing_candidates_tried = 1;
+    int recovered_fragment = 0;
+    int primary_timing_adjust_samples = 0;
+    int recovered_timing_adjust_samples = 0;
     int base_input_bits = 0;
     int base_encoded_bits = 0;
     int punctured_bits = 0;
