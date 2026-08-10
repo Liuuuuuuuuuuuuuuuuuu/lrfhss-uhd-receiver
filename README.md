@@ -395,7 +395,9 @@ receiver 分成 producer 與 decoder worker：
 7. Payload 依預測 fragment start，再做 ±8 個 demod samples 的 fine timing search，約 ±1.024 ms；每個 fragment 預設保留局部評分最高的 3 個候選。
 8. soft values 不先硬判 0/1，而是直接送入 Viterbi metric。
 
-這裡的 residual CFO 估計是每 hop 的局部修正；它不是完整 LEO Doppler tracker。現在的 hop-sequence check 會移除整包共同 frequency offset，但尚未建立隨時間變化的 Doppler rate model。
+這裡的 residual CFO 估計是每 hop 的局部修正。hop-sequence check 會把每個觀測 hop 與 Header 重建的理論頻率相比，並以 hop 時間擬合「共同 frequency offset + 線性 Doppler rate」兩個 nuisance parameters，再對 detrended residual 套用 1 kHz 門檻。它可以避免合法線性 Doppler 被誤判為 hop-sequence failure，但不是完整軌道 tracker：單一 Header/fragment 內仍以固定頻率 demod，且尚未加入二次 Doppler、clock drift 分離或跨 packet trajectory tracking。
+
+<code>--save-first-valid path.cf32</code> 可從 realtime stream 保留第一個通過 PHY 與 application validation 的完整 spectral burst。<code>scripts/apply_iq_impairment.py</code> 再以可重現 seed 對 cf32 注入 CFO、線性 Doppler、Doppler acceleration、amplitude 與 complex-sample AWGN；每個輸出旁都寫入參數、phase model 與 input/output SHA-256。這讓 CR、Doppler 與 SNR sweep 能重播同一份 IQ，避免每個條件使用不同 RF realization。
 
 ### 4.5 Sync、Header 解碼與 CRC-8
 
@@ -689,6 +691,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - manifest v2 provenance smoke：一輪 100/100 正確標出刻意存在的 dirty tree，修正 ignore 規則後另一輪 20/20 正確標為 clean，兩者都記錄 commit、binary SHA、firmware build、完整 command 與 list size；它們只驗證證據管線，不併入主要 PER。
 - RP002 waveform smoke（2026-08-10）：CR 2/3 + 2 Headers 與 CR 1/3 + 3 Headers 各完成 20 TX / 20 unique realtime decode；兩輪均為 0 PHY reject、0 application error、0 UHD overflow/timeout、0 queue drop、0 CRC-aided recovery，並驗證 <code>0x2C0F7995</code>、BW code 8、Ngrid 60 與 per-packet random hop。紀錄於 <code>validation/board-b-rp002-waveform-smoke.json</code>；這是 923.2 MHz conducted waveform test，不是 AS923 regional compliance。
 - RP002 clean qualification：由乾淨 commit <code>891f3e3</code> 重建後，CR 2/3 與 CR 1/3 各通過 100/100，兩輪所有 PHY/system/application 錯誤計數均為 0。CR 2/3 的 100-packet TX window 為 199.914 秒、gross goodput 124.313 bit/s；CR 1/3 為 308.262 秒、81.456 bit/s。高 SNR 下尚未量出 coding-gain 差異，但已量出 1.542 倍 TX-window 成本；紀錄於 <code>validation/board-b-rp002-waveform-qualification-100.json</code>。
+- 首次 official-waveform Doppler replay：CR 1/3 baseline 與注入 +20 kHz CFO、200/500/1000 Hz/s 的版本均通過 Header/Payload/application/hop validation；linear fit 分別估得 206.9、501.9、997.7 Hz/s，detrended maximum residual 皆小於 68 Hz。2000 Hz/s 在 Header CRC 階段失敗，顯示目前 intra-hop fixed-frequency demod 的邊界；完整紀錄於 <code>validation/board-b-rp002-doppler-replay.json</code>。
 
 Unit tests 覆蓋：
 
@@ -714,6 +717,7 @@ Unit tests 覆蓋：
 | <code>matlab_reference/</code> | MATLAB ground-truth decoder |
 | <code>scripts/closed_loop_once.py</code> | 舊 bench-control firmware 的單包同步閉環 |
 | <code>scripts/run_autotx_trial.py</code> | bounded autonomous qualification |
+| <code>scripts/apply_iq_impairment.py</code> | cf32 CFO / Doppler / acceleration / AWGN 可重現注入與 hashes |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |
 | <code>scripts/replay_crc_aided_failures.sh</code> | retained reject IQ 的 primary/list A/B regression |
 | <code>tests/test_vectors.cpp</code> | C++ unit vectors |
@@ -726,11 +730,11 @@ Unit tests 覆蓋：
 
 ### 9.1 目前已知限制
 
-- decoder 預設 profile 綁定 <code>0x12AD101B / 488.28125 bit/s</code>；尚未做完整 runtime profile abstraction。
+- decoder 可用 <code>--phy-profile legacy|rp002</code> 切換 sync，CR/BW/Header count 由 PHY Header 驅動；尚未加入完整 regional channel-plan abstraction。
 - activity packetizer 假設 packet 間存在可觀測 silence，且 closing threshold 必須小於最短 gap；目前最緊實測配對為 60–150 ms gap / 35 ms threshold。
 - 同一 burst 目前只會形成單一 packet candidate track，不支援兩個同時重疊的 LR1121。
 - queue depth 是保護 UHD continuity 的 bounded resource；CPU 跟不上時會明確 drop job。
-- common CFO 與 per-hop residual CFO 已估計，但沒有 continuous Doppler trajectory / acceleration model。
+- hop validator 已擬合整包 common CFO 與線性 Doppler rate；單一 hop 內仍用 fixed-frequency demod，尚無 acceleration 或跨 packet trajectory model。
 - 沒有 LoRaWAN MAC、join、keys、MIC、network server 或 gateway forwarder。
 - 沒有 RF channel emulator；conducted path 目前是固定 attenuation。
 - 沒有宣告 OTA 法規、LoRaWAN compliance 或 satellite-link certification。

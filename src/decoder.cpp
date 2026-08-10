@@ -914,14 +914,31 @@ HopTheory generate_hops(const Header& header, const Config& cfg, std::size_t cou
 HopSequenceCheck verify_hops(const std::vector<Hop>& hops, const Header& header, const Config& cfg) {
     const auto theory = generate_hops(header, cfg, hops.size());
     std::vector<double> raw_error(hops.size());
+    std::vector<double> times(hops.size());
     for (std::size_t k = 0; k < hops.size(); ++k) {
         raw_error[k] = cfg.center_frequency + hops[k].frequency_offset_hz - theory.rf_hz[k];
+        times[k] = 0.5 * (hops[k].observed_start_sec + hops[k].observed_end_sec);
     }
     HopSequenceCheck check;
-    check.common_offset_hz = median(raw_error);
+    // Hopping frequencies are known from the decoded Header. Fit the two
+    // receiver nuisance terms that a LEO pass naturally adds: a common CFO and
+    // a linear Doppler slope. Sequence errors remain as per-hop residuals.
+    const double mean_time = std::accumulate(times.begin(), times.end(), 0.0) / times.size();
+    const double mean_error = std::accumulate(raw_error.begin(), raw_error.end(), 0.0) /
+                              raw_error.size();
+    double covariance = 0.0;
+    double time_energy = 0.0;
+    for (std::size_t k = 0; k < hops.size(); ++k) {
+        const double centered_time = times[k] - mean_time;
+        covariance += centered_time * (raw_error[k] - mean_error);
+        time_energy += centered_time * centered_time;
+    }
+    check.doppler_rate_hz_per_sec = time_energy > 0.0 ? covariance / time_energy : 0.0;
+    check.common_offset_hz = mean_error - check.doppler_rate_hz_per_sec * mean_time;
     double squares = 0;
-    for (const auto error : raw_error) {
-        const double residual = error - check.common_offset_hz;
+    for (std::size_t k = 0; k < hops.size(); ++k) {
+        const double modeled = check.common_offset_hz + check.doppler_rate_hz_per_sec * times[k];
+        const double residual = raw_error[k] - modeled;
         squares += residual * residual;
         check.max_abs_residual_hz = std::max(check.max_abs_residual_hz, std::abs(residual));
     }

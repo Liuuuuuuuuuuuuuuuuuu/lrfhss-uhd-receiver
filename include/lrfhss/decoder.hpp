@@ -137,6 +137,7 @@ struct HopSequenceCheck {
     int initial_skip = 0;
     double grid_step_hz = 0;
     double common_offset_hz = 0;
+    double doppler_rate_hz_per_sec = 0;
     double residual_rmse_hz = 0;
     double max_abs_residual_hz = 0;
 };

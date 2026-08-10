@@ -110,6 +110,7 @@ def main() -> int:
     parser.add_argument("--packetizer-end-silence-ms", type=float, default=200.0)
     parser.add_argument("--num-recv-frames", type=int, default=512)
     parser.add_argument("--output-dir", default="outputs/autotx")
+    parser.add_argument("--save-first-valid")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, handle_termination)
     if args.seconds is None and args.packets is None:
@@ -159,6 +160,8 @@ def main() -> int:
             "--jsonl", str(events_path),
             "--failure-dir", str(failure_dir),
         ]
+        if args.save_first_valid:
+            command.extend(["--save-first-valid", str(Path(args.save_first_valid).resolve())])
         process = subprocess.Popen(
             command,
             cwd=project,
@@ -312,6 +315,9 @@ def main() -> int:
         "packet_error_rate": (lost / transmitted) if transmitted else None,
         "receiver": summary,
         "receiver_exit_code": return_code,
+        "saved_first_valid_iq": (
+            str(Path(args.save_first_valid).resolve()) if args.save_first_valid else None
+        ),
         "events": str(events_path),
         "log": str(log_path),
         "failure_iq_dir": str(failure_dir),

@@ -38,6 +38,7 @@ struct Options {
     std::string save;
     std::string jsonl;
     std::string failure_dir;
+    std::string save_first_valid;
     bool uhd = false;
     bool stream = false;
     bool fixed_windows = false;
@@ -72,6 +73,7 @@ void usage(const char* executable) {
         << "          [--payload-timing-list-size 3]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
+        << "          [--save-first-valid baseline.cf32]\n\n"
         << "Continuous mode packetizes RF bursts by default; --fixed-windows keeps the legacy slicer.\n";
 }
 
@@ -87,6 +89,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--save") options.save = value(i);
         else if (arg == "--jsonl") options.jsonl = value(i);
         else if (arg == "--failure-dir") options.failure_dir = value(i);
+        else if (arg == "--save-first-valid") options.save_first_valid = value(i);
         else if (arg == "--uhd") options.uhd = true;
         else if (arg == "--stream") options.stream = true;
         else if (arg == "--fixed-windows") options.fixed_windows = true;
@@ -169,7 +172,8 @@ void print_result(const lrfhss::DecodeResult& result) {
     std::cout << ")\n"
               << "Hop sequence       : " << (result.hop_sequence.pass ? "PASS" : "FAIL")
               << " (max residual " << std::fixed << std::setprecision(1)
-              << result.hop_sequence.max_abs_residual_hz << " Hz)\n"
+              << result.hop_sequence.max_abs_residual_hz << " Hz, Doppler rate "
+              << result.hop_sequence.doppler_rate_hz_per_sec << " Hz/s)\n"
               << "Decoded payload    : " << lrfhss::hex_bytes(payload.bytes) << "\n\n";
 }
 
@@ -211,7 +215,9 @@ class StreamVerifier {
                           << " payload_crc=" << (decoded.payload.crc_pass ? "PASS" : "FAIL")
                           << " hop_sequence=" << (decoded.hop_sequence.pass ? "PASS" : "FAIL")
                           << " hop_residual=" << std::setprecision(1)
-                          << decoded.hop_sequence.max_abs_residual_hz << "Hz\n";
+                          << decoded.hop_sequence.max_abs_residual_hz << "Hz"
+                          << " doppler_rate="
+                          << decoded.hop_sequence.doppler_rate_hz_per_sec << "Hz/s\n";
                 if (json_) {
                     json_ << "{\"type\":\"phy_reject\""
                           << ",\"channel\":" << options_.channel
@@ -232,6 +238,8 @@ class StreamVerifier {
                           << decoded.payload.crc_calculated
                           << ",\"hop_residual_hz\":"
                           << decoded.hop_sequence.max_abs_residual_hz
+                          << ",\"doppler_rate_hz_per_sec\":"
+                          << decoded.hop_sequence.doppler_rate_hz_per_sec
                           << "}\n" << std::flush;
                 }
                 write_failure(item, "phy");
@@ -254,6 +262,16 @@ class StreamVerifier {
                           << app.hop_sequence << " header=" << decoded.header.hop_sequence << '\n';
                 write_failure(item, "application-hop");
                 return;
+            }
+
+            if (!saved_first_valid_ && !options_.save_first_valid.empty()) {
+                const auto path = std::filesystem::path(options_.save_first_valid);
+                if (!path.parent_path().empty()) {
+                    std::filesystem::create_directories(path.parent_path());
+                }
+                lrfhss::write_cf32_le(path.string(), item.samples);
+                saved_first_valid_ = true;
+                std::cout << "saved first valid burst: " << path << '\n';
             }
 
             const auto session_key = std::make_pair(app.device_id, app.session_id);
@@ -286,7 +304,9 @@ class StreamVerifier {
             }
             std::cout << " sample_time=" << std::fixed << std::setprecision(3) << sample_time << "s"
                       << " hop_residual=" << std::setprecision(1)
-                      << decoded.hop_sequence.max_abs_residual_hz << "Hz\n";
+                      << decoded.hop_sequence.max_abs_residual_hz << "Hz"
+                      << " doppler_rate="
+                      << decoded.hop_sequence.doppler_rate_hz_per_sec << "Hz/s\n";
             if (json_) {
                 json_ << "{\"type\":\"packet\",\"unique\":" << (inserted ? "true" : "false")
                       << ",\"channel\":" << options_.channel
@@ -322,6 +342,8 @@ class StreamVerifier {
                 }
                 json_
                       << ",\"hop_residual_hz\":" << decoded.hop_sequence.max_abs_residual_hz
+                      << ",\"doppler_rate_hz_per_sec\":"
+                      << decoded.hop_sequence.doppler_rate_hz_per_sec
                       << "}\n" << std::flush;
             }
         } catch (const std::exception& error) {
@@ -411,6 +433,7 @@ class StreamVerifier {
     std::uint64_t application_failures_ = 0;
     std::uint64_t unique_packets_ = 0;
     std::uint64_t duplicates_ = 0;
+    bool saved_first_valid_ = false;
     std::atomic<std::uint64_t> dropped_windows_{0};
 };
 
@@ -621,6 +644,10 @@ int main(int argc, char** argv) {
                 const auto result = lrfhss::decode(samples, config);
                 print_result(result);
                 if (options.expect_autotx) {
+                    if (!result.header.crc_pass || !result.payload.crc_pass ||
+                        !result.hop_sequence.pass) {
+                        throw std::runtime_error("PHY validation failed");
+                    }
                     const auto app = lrfhss::parse_autotx_payload(result.payload.bytes);
                     if (!app.valid) throw std::runtime_error("application payload failed: " + app.error);
                 }
