@@ -54,6 +54,7 @@ struct Options {
     double window_sec = 3.0;
     double step_sec = 1.5;
     double packetizer_end_silence_sec = 0.20;
+    double detector_score_db = 35.0;
     double run_seconds = 0.0;
     int repeat = 1;
     int payload_timing_list_size = 3;
@@ -69,6 +70,7 @@ void usage(const char* executable) {
         << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
         << "          [--run-seconds 60] [--jsonl events.jsonl]\n"
         << "          [--packetizer-end-silence 0.20]\n"
+        << "          [--detector-score-db 35]\n"
         << "          [--phy-profile legacy|rp002]\n"
         << "          [--payload-timing-list-size 3]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
@@ -108,6 +110,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--packetizer-end-silence") {
             options.packetizer_end_silence_sec = std::stod(value(i));
         }
+        else if (arg == "--detector-score-db") options.detector_score_db = std::stod(value(i));
         else if (arg == "--run-seconds") options.run_seconds = std::stod(value(i));
         else if (arg == "--repeat") options.repeat = std::stoi(value(i));
         else if (arg == "--payload-timing-list-size") {
@@ -606,6 +609,7 @@ int main(int argc, char** argv) {
         config.sample_rate = options.rate;
         config.center_frequency = options.frequency;
         config.payload_timing_list_size = options.payload_timing_list_size;
+        config.detector_score_db = options.detector_score_db;
         config.sync_word = options.phy_profile == "rp002" ? 0x2C0F7995U : 0x12AD101BU;
 
         if (options.stream) {
