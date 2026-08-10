@@ -302,12 +302,12 @@ B210 在 FPGA / driver 中完成 RF downconversion、ADC、數位下變頻與 sc
 
 RP002 定義的是空中 waveform，不規定 SDR ADC/sample rate；接收取樣率是實作者的選擇。本專案保留 2.5 MS/s，因為它同時滿足：
 
-- B210 實測自動選定 40 MHz master clock，<code>40 MHz / 2.5 MHz = 16</code>，是精確硬體 decimation。
+- B210 在 2.5 MS/s 實測自動選定 40 MHz master clock，<code>40 MHz / 2.5 MHz = 16</code>，是精確硬體 decimation。
 - <code>2.5 MHz / 488.28125 Hz = 5120</code> raw samples/bit。
 - decoder 再整數 decimate 320 倍到 7812.5 S/s，得到精確 16 samples/bit。
 - 2.5 MHz complex bandwidth 可涵蓋 1523.4 kHz OCW，conducted 測試仍保有頻帶邊緣餘量。
 
-因此更換 CR 1/3 或 2/3 不需要更換 sample rate。若未來為大 Doppler、類比濾波 transition band 或多使用者監看需要更多頻帶餘量，可評估同樣整除 40 MHz 且保持整數 samples/bit 的 4 或 5 MS/s；代價是 USB、RAM 與 FFT/decoder 負載增加，必須另外做 transport 與 packetizer qualification。
+因此更換 CR 1/3 或 2/3 不需要更換 sample rate。4 MS/s 與 5 MS/s 也已完成單包 smoke：UHD 分別自動選 32 MHz 與 40 MHz master clock，硬體 ratio 都是 8；它們對 LR-FHSS 也分別是精確 8192 與 10240 samples/bit。較高 rate 可增加 1523.4 kHz OCW 的濾波/Doppler edge margin，但 USB、RAM 與 FFT/decoder 負載也增加，且尚未通過長測，所以 2.5 MS/s 仍是預設。紀錄於 <code>validation/board-b-sample-rate-smoke.json</code>。
 
 receiver 分成 producer 與 decoder worker：
 
@@ -694,6 +694,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - 首次 official-waveform Doppler replay：CR 1/3 baseline 與注入 +20 kHz CFO、200/500/1000 Hz/s 的版本均通過 Header/Payload/application/hop validation；linear fit 分別估得 206.9、501.9、997.7 Hz/s，detrended maximum residual 皆小於 68 Hz。2000 Hz/s 在 Header CRC 階段失敗，顯示目前 intra-hop fixed-frequency demod 的邊界；完整紀錄於 <code>validation/board-b-rp002-doppler-replay.json</code>。
 - AWGN acquisition exploration：預設 35 dB detector 在 −5/−6 dB replay 座標間先失效；降低 threshold 可把共同通過點推到 30 dB/−10 dB、25 dB/−15 dB。15 dB threshold、−20 dB 時 CR 1/3 完整 PASS，CR 2/3 則在 Header/hop PASS 後 payload CRC FAIL；這只是單 packet/seed 的假說生成結果，不是 coding gain 或 sensitivity 數字。紀錄於 <code>validation/board-b-rp002-awgn-exploration.json</code>。
 - Multi-seed AWGN replay：固定各 profile 的一包成功 IQ、使用獨立 noise seeds，在 −18/−19/−20/−21/−22 dB replay 座標分別得到 CR 1/3 的 10/10、20/20、30/30、16/20、3/10，以及 CR 2/3 的 10/10、17/20、4/30、0/20、0/10。−20 dB 的 26 個 CR 2/3 failures 全部是 payload CRC，顯示 acquisition 移開後可觀測 FEC 差異；但固定 waveform、不同 baseline 且非 Eb/N0，因此仍不宣稱 coding gain 或獨立封包 PER。紀錄於 <code>validation/board-b-rp002-awgn-seed-sweep.json</code>。
+- B210 rate smoke：2.5 MS/s / 40 MHz master clock 已有 CR 2/3 100/100；4 MS/s / 32 MHz 與 5 MS/s / 40 MHz 各完成乾淨版本 1/1。三者均為硬體整數 decimation，且對 LR-FHSS 分別是 5120/8192/10240 samples/bit；4/5 MS/s 尚未長測，不取代 2.5 MS/s 預設。紀錄於 <code>validation/board-b-sample-rate-smoke.json</code>。
 
 Unit tests 覆蓋：
 
