@@ -23,9 +23,10 @@ asynchronous LR1121 users
 input 的 A+B simultaneous retained-IQ：兩板各 10 包均完整恢復，合計 20/20。
 control-assisted baseline 與 mixture-only blind discovery 均已恢復 20/20；後者
 只用前 4.5 秒估計兩條匿名 CFO lattices，之後開始的 18 包形成未參與估計的
-suffix gate。下一個研究 gate 是在共同 candidate graph 上量出 hop collision
-truth，並以 global association 取代先分成兩份完整 IQ 的離線流程。研究問題、
-貢獻邊界與投稿證據規格見
+suffix gate。hop-level truth 進一步確認本錄音雖有 5 次 nominal same-grid
+coincidence，實際 CFO 仍讓中心頻率至少相隔 2.595 kHz。下一個研究 gate 是以
+shared candidate graph/global association 取代兩份完整 IQ，並建立 0–1 kHz CFO
+separation 的受控碰撞矩陣。研究問題、貢獻邊界與投稿證據規格見
 <code>RESEARCH_DIRECTION.md</code>。
 
 ### MATLAB reference 的定位
@@ -582,6 +583,33 @@ source IQ 永遠以 read-only memmap 開啟；derived IQ、JSONL 與嘗試失敗
 ignored outputs，Git 只保存 source、方法、SHA-256 與 compact validation
 manifest。
 
+### 4.11 Hop-level collision truth
+
+「兩包時間重疊」不等於兩個 GMSK hop 真正在相同窄頻載波碰撞。receiver 因此
+在 validated packet JSONL 中輸出每個 hop 的理論／觀測時間、hop-sequence
+nominal RF、觀測 RF，以及由每包 CFO + linear Doppler fit 得到的 modeled RF。
+RF 值使用 15 位有效數字；一般 iostream 的 6 位預設會在 923 MHz 把數值量化
+到約 1 kHz，不能用於這項判定。
+
+~~~bash
+python3 scripts/analyze_hop_collisions.py \
+  outputs/offline-multiuser/blind-prefix4p5s-track0-hops.jsonl \
+  outputs/offline-multiuser/blind-prefix4p5s-track1-hops.jsonl \
+  --output outputs/offline-multiuser/dual-ab-hop-collision-analysis.json
+~~~
+
+本 recording 有 16 組 active-packet overlap、344 組 hop-time overlap，合計
+20.7684092 秒。當忽略板端 CFO/Doppler 時，有 5 組 payload/payload hop 使用
+完全相同的 nominal center，合計 0.320052 秒；但加入兩板實測 nuisance terms
+後，最近的一組仍相差 2594.59 Hz。以明確列出的 488.28125 Hz 與 1 kHz
+center-separation analysis coordinates 判定時，兩者皆為 0 events／0 秒。
+
+因此 20/20 證明本資料上的 blind two-user discovery/recovery，不證明
+same-narrowband-carrier collision recovery。完整 event table 留在 ignored output，
+精簡結果與限制在
+<code>validation/dual-ab-hop-collision-truth.json</code>。下一步須使用真實 isolated
+waveform 建立 CFO separation 0–1 kHz × time overlap × near-far 的條件式矩陣。
+
 ## 5. Realtime 的精確含義
 
 本專案的 realtime 是「不中斷接收的 streaming、packet-level near realtime」，不是逐 sample 立即輸出 bytes：
@@ -771,6 +799,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - 相同幾何 individual controls：保持三點位置與所有 RX/PHY 設定不變，另錄 A-only、B-only 各 10 包／48 秒／960 MB；兩輪皆由另一塊板 before/after counter 證明 0 TX。加上 noise-only 與 A+B simultaneous，形成四條件 IQ matrix。隨機 hop/gap 與 sequence 不可能 bitwise 重現，因此 individual IQ 用於 CFO／通道／身分模板，不可直接從 mixture 做 sample-wise subtraction。完整 inventory 在 <code>validation/ab-ota-cr13-iq-dataset-matrix.json</code>。
 - A/B simultaneous offline decode：以 individual controls 估計兩板相差約 2.63 kHz 的 CFO lattice，經 500 Hz half-width、15-frame persistence 的兩通道 STFT 分離，再用 CRC-valid Header 所定義的時間／頻率軌跡做 hop association；packetizer 額外使用 0.001 frame-RMS gate。單一 RF A/RX2 的 48 秒 mixture 最終恢復 A 0–9 與 B 0–9 共 20/20，0 missing／PHY reject／application failure。共有 16 組跨使用者 packet overlap、合計 22.1313 秒，A0/B0 完整重疊 2.63003 秒仍雙方全驗證通過。這是 control-assisted offline 結果，尚非 blind/realtime multi-user receiver；完整 hashes 與限制在 <code>validation/dual-ab-ota-cr13-offline-decode.json</code>。
 - Mixture-only blind prefix/hold-out gate：只讀 A+B source 的 0–4.5 秒，以多峰 STFT 觀測對 25.390625 kHz grid 取 residual，盲估出 -2258.30 與 +381.47 Hz 兩條匿名 lattice；不讀 isolated controls、board count/identity、session/sequence、payload 或 decoder truth。凍結估值後，邊界後才開始的 A1–A9、B1–B9 共 18 包通過 18/18，完整 trace 為 20/20，0 PHY/application/decode failure。這只提升本 recording 的 blind discovery，不代表跨錄音 generalization 或 realtime；完整 leakage boundary 與 hashes 在 <code>validation/dual-ab-blind-prefix-holdout.json</code>。
+- Hop-level collision truth：20 包共形成 16 組 active-packet overlap、344 組 hop-time overlap／20.7684092 秒。當不加入 CFO/Doppler 時有 5 組 payload hop nominal center 完全相同（0.320052 秒），但 modeled RF 最近仍差 2594.59 Hz；488.28125 Hz 與 1 kHz 門檻均為 0 events。因此現有 20/20 不宣稱 same-carrier collision recovery；紀錄於 <code>validation/dual-ab-hop-collision-truth.json</code>。
 
 Unit tests 覆蓋：
 
@@ -799,12 +828,14 @@ Unit tests 覆蓋：
 | <code>scripts/run_dual_iq_capture.py</code> | 控制 A-only、B-only 或同步 A+B bounded TX，並保留單一 B210 input 的完整連續 IQ與 inactive-board counter truth |
 | <code>scripts/discover_cfo_lattices.py</code> | 只從 mixture prefix 將多峰觀測折回 RP002 grid，盲估 active CFO lattices 與支持度 |
 | <code>scripts/separate_cfo_lattices.py</code> | 依 fixed-control 或 blind-discovered CFO lattice 與時頻持續性，產生兩條匿名可重播衍生 IQ |
+| <code>scripts/analyze_hop_collisions.py</code> | 從 validated per-hop trajectory 分離統計 packet、hop-time、nominal-grid 與 modeled-RF proximity |
 | <code>scripts/apply_iq_impairment.py</code> | cf32 CFO / Doppler / acceleration / AWGN 可重現注入與 hashes |
 | <code>scripts/run_awgn_sweep.py</code> | bounded multi-seed replay、failure-stage classification 與 Wilson intervals |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |
 | <code>scripts/replay_crc_aided_failures.sh</code> | retained reject IQ 的 primary/list A/B regression |
 | <code>tests/test_vectors.cpp</code> | C++ unit vectors |
 | <code>tests/test_blind_discovery.py</code> | grid folding 與多使用者 residual-mode discovery regression |
+| <code>tests/test_hop_collisions.py</code> | hop interval、nominal collision 與 CFO-separated modeled collision accounting |
 | <code>RESEARCH_DIRECTION.md</code> | 研究問題、非貢獻邊界、baselines、metrics 與投稿證據階層 |
 | <code>VALIDATION.md</code> | 實測紀錄與已知問題 |
 | <code>validation/</code> | 精簡、可納入 Git 的 validation manifests |
@@ -832,7 +863,7 @@ Unit tests 覆蓋：
 4. 加入可控 CFO、Doppler rate、amplitude fade、短 pass window 與 burst traffic model。
 5. 以已通過的 Board A 100-packet OTA 為基準，補記天線型號／增益、距離、方向與環境，掃描 RX gain 和距離並附信賴區間。
 6. Board A/B time-division 多對一，先避免碰撞並防止 USB reset 導致非預期 autonomous TX。
-7. 先為既有 A+B mixture 建立精確 hop-level collision truth，再用 isolated packet mixer 擴充部分／完全重疊、CFO separation 與 near-far matrix。
+7. 使用已完成的 hop-level collision truth 作為 baseline，以 isolated packet mixer 擴充部分／完全重疊、0–1 kHz CFO separation 與 near-far matrix。
 8. 將 blind discovery 接到共同 candidate graph，以 Header-conditioned global association 取代兩份 full-file 分離，再搬入 bounded paced-realtime path。
 9. 另開 LoRaWAN-compliant profile，不與目前 ground-truth profile 混在同一驗證步驟。
 10. 最後才做 LEO window 中的 goodput maximization、排程與可能的 retransmission policy。

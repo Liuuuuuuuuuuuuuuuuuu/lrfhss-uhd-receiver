@@ -765,6 +765,37 @@ still share one physical trace.
 The favorable 2.64 kHz residual separation remains an explicit limitation.
 The current separator also assumes exactly two output files and is offline.
 Coincident residuals, near-far imbalance, additional users, shared-candidate
-global association, hop-level collision truth and bounded realtime execution
-remain open. Exact commands, hashes, leakage boundaries and suffix definition
-are in `validation/dual-ab-blind-prefix-holdout.json`.
+global association and bounded realtime execution remain open. The next
+section closes the hop-level accounting question while showing that this trace
+does not contain a sub-1-kHz same-carrier event. Exact blind-discovery commands,
+hashes, leakage boundaries and suffix definition are in
+`validation/dual-ab-blind-prefix-holdout.json`.
+
+### Hop-level collision truth
+
+The decoder JSONL was extended with each validated hop's theoretical and
+observed interval, nominal hop-sequence RF center, observed RF center and the
+RF center modeled by the packet's fitted CFO/linear-Doppler nuisance terms.
+JSON precision was explicitly raised to 15 significant digits: six digits at
+923 MHz would quantize RF output at roughly 1 kHz and make a narrowband
+collision classification invalid.
+
+The 20 validated packets form 16 cross-user active-packet pairs and 344
+positive hop-time intersections totaling 20.7684092 s. Five payload/payload
+intersections choose exactly the same nominal RF center before oscillator and
+Doppler terms. They total 0.320052 s across A3/B3 and A5/B5.
+
+Those five are not same-carrier events in the actual recording. Restoring each
+board's fitted CFO/Doppler gives center separations from 2594.59 to 2611.27 Hz.
+No overlapping hop pair is within either the declared 488.28125 Hz or 1 kHz
+analysis threshold. All 20 packets still pass because this result is computed
+from the complete validated trajectories.
+
+This corrects an important possible overclaim: complete packet overlap and
+even equal nominal LR-FHSS grid choice do not establish physical narrowband
+collision recovery when independent oscillator offsets separate the emitted
+carriers. The next conditional replay must deliberately sweep residual CFO
+separation through 0–1 kHz along with time offset and near-far ratio. These
+center-separation coordinates still do not model relative phase, GMSK
+sidelobes, channel response or capture effect. Exact events, hashes and
+definitions are in `validation/dual-ab-hop-collision-truth.json`.

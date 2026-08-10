@@ -162,8 +162,8 @@ estimation rather than direct sample subtraction. Inventory:
 
 ## Phase F — blind discovery and global association
 
-This is the active hardware-free research phase. F0/F1 passed on 2026-08-10;
-F2 is now active.
+This is the active hardware-free research phase. F0/F1/F2 passed on
+2026-08-10; F3 is now active.
 
 1. **F0 blind grid-residual discovery — PASS.** Read only the A+B mixture, retain
    multiple peaks per STFT frame, cluster residuals modulo the configured
@@ -174,9 +174,12 @@ F2 is now active.
    prohibited inputs. A 4.5 s prefix found offsets -2258.30 and +381.47 Hz.
    The 18 packets beginning after that prefix passed 18/18, and the full trace
    passed 20/20. The two tracks were anonymous until application validation.
-3. **F2 hop-level collision truth.** Regenerate each decoded trajectory and
+3. **F2 hop-level collision truth — PASS.** Regenerate each decoded trajectory and
    label packet overlap, hop overlap, nominal-grid equality and effective
-   frequency separation independently.
+   frequency separation independently. The trace contains 344 hop-time overlap
+   events and five exact nominal-center coincidences, but board CFO leaves at
+   least 2594.59 Hz modeled separation; no event is within 488.28125 Hz or
+   1 kHz. This prevents a false same-carrier collision-recovery claim.
 4. **F3 global association.** Replace greedy candidate choice with a full
    candidate graph that allows missing/surplus hops, prevents incompatible
    candidate reuse and compares dynamic-programming/min-cost alternatives.

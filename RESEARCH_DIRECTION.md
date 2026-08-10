@@ -157,6 +157,15 @@ hop-level collision truth and replace full-file two-way separation with a
 shared candidate graph and Header-conditioned global association. Sixteen
 packet pairs overlap in time, but packet overlap alone is not collision truth.
 
+The first part is now complete. Across 344 hop-time overlap events, five
+payload pairs use exactly the same nominal hop center for 0.320052 s. Once the
+two boards' fitted CFO/Doppler terms are restored, however, the minimum center
+separation is 2594.59 Hz and no event lies within 488.28125 Hz or 1 kHz. The
+20/20 result is therefore evidence for blind discovery and resolvable-user
+recovery, not same-carrier collision recovery. F3 shared-candidate global
+association and an explicit 0–1 kHz residual-CFO mixture sweep are now the
+immediate gates.
+
 ## Two-week hardware-free program
 
 1. Implement blind CFO/grid-residual discovery and machine-readable reports.

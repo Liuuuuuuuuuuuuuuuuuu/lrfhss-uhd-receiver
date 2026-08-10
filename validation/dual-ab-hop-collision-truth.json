@@ -1,0 +1,93 @@
+{
+  "schema": "lrfhss.validation.hop-collision-truth.v1",
+  "date_local": "2026-08-10",
+  "objective": "Distinguish packet overlap, hop-time overlap, nominal same-grid occupancy, and modeled RF-center proximity in the complete two-user retained-IQ decode",
+  "provenance": {
+    "implementation_revision": "005d08dd58b39880ff410c543933ac23d306316f",
+    "receiver_binary_sha256": "1a82b1c51644696d35befcba270b1fc11fd00d4e6d7fbd2b0ae3aed80c244680",
+    "analysis_script": "scripts/analyze_hop_collisions.py",
+    "analysis_script_sha256": "a06ff66e5730c9173a9f9d9a127ea49a6c6f3d8fc86abc53c6f1c374454103ad"
+  },
+  "source_iq": {
+    "path": "outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32",
+    "sha256": "f93968f74c6007343c8bf3e9612af71f803a9aca4249460950649cbc4564430f",
+    "duration_sec": 48.0,
+    "sample_rate_sps": 2500000,
+    "center_frequency_hz": 923200000
+  },
+  "trajectory_inputs": [
+    {
+      "path": "outputs/offline-multiuser/blind-prefix4p5s-track0-hops.jsonl",
+      "sha256": "7a8de0936485819b31384d2cd211b5a57115fd9859f6d979ffc286da1388d1f2",
+      "post_validation_identity": "A",
+      "validated_packets": 10,
+      "sequence_range": [0, 9]
+    },
+    {
+      "path": "outputs/offline-multiuser/blind-prefix4p5s-track1-hops.jsonl",
+      "sha256": "7f0861209e11ccca9e874d690d121736b274ebf0b075cd493f814c7bb7ae624b",
+      "post_validation_identity": "B",
+      "validated_packets": 10,
+      "sequence_range": [0, 9]
+    }
+  ],
+  "method": {
+    "packet_interval": "first theoretical hop start through last theoretical hop end; packetizer guards are excluded",
+    "hop_time_overlap": "positive time intersection between one decoded theoretical hop interval from each user",
+    "nominal_same_center": "the two hop-sequence RF centers before CFO/Doppler differ by no more than 1 Hz",
+    "modeled_rf_center": "nominal center plus decoder-fitted per-packet CFO and linear Doppler evaluated at the overlap midpoint",
+    "analysis_thresholds_hz": [488.28125, 1000.0, 3000.0],
+    "threshold_warning": "center-separation thresholds are declared analysis coordinates, not official OBW, destructive-interference, or decoder-failure definitions",
+    "precision_fix": "packet JSONL uses 15 significant digits; the previous default six digits would quantize 923 MHz RF values at roughly 1 kHz"
+  },
+  "result": {
+    "device_packet_counts": {"A": 10, "B": 10},
+    "active_airtime_per_device_sec": 25.43616,
+    "cross_user_active_packet_pair_count": 16,
+    "hop_time_overlap_event_count": 344,
+    "total_hop_time_overlap_sec": 20.7684092,
+    "capture_fraction_with_both_users_in_active_hops": 0.4326751916666667,
+    "nominal_same_center": {
+      "event_count": 5,
+      "overlap_sec": 0.320052,
+      "fraction_of_hop_overlap_time": 0.015410520705649425,
+      "packet_pair_count": 2,
+      "all_event_types": "payload/payload"
+    },
+    "modeled_center_separation": {
+      "minimum_hz": 2594.587218403816,
+      "events_le_488_28125_hz": 0,
+      "overlap_le_488_28125_hz_sec": 0.0,
+      "events_le_1000_hz": 0,
+      "overlap_le_1000_hz_sec": 0.0,
+      "events_le_3000_hz": 5,
+      "overlap_le_3000_hz_sec": 0.320052
+    },
+    "all_20_packets_remain_phy_and_application_valid": true
+  },
+  "nominal_same_center_events": [
+    {"packets": ["A3", "B3"], "hops": [5, 9], "overlap_sec": 0.0276476, "modeled_separation_hz": 2602.665013074875},
+    {"packets": ["A3", "B3"], "hops": [9, 14], "overlap_sec": 0.0747524, "modeled_separation_hz": 2598.388533592224},
+    {"packets": ["A3", "B3"], "hops": [11, 16], "overlap_sec": 0.0747524, "modeled_separation_hz": 2596.4878759384155},
+    {"packets": ["A3", "B3"], "hops": [13, 18], "overlap_sec": 0.0747524, "modeled_separation_hz": 2594.587218403816},
+    {"packets": ["A5", "B5"], "hops": [10, 20], "overlap_sec": 0.0681472, "modeled_separation_hz": 2611.274898290634}
+  ],
+  "runtime_artifact": {
+    "path": "outputs/offline-multiuser/dual-ab-hop-collision-analysis.json",
+    "sha256": "0b8bcb0c709ef78a54d89e7fecc90062db88d95aecd15e1c5fff910d147a69d6",
+    "git_policy": "the complete 344-event analysis remains ignored; this compact manifest is committed"
+  },
+  "command": "python3 scripts/analyze_hop_collisions.py outputs/offline-multiuser/blind-prefix4p5s-track0-hops.jsonl outputs/offline-multiuser/blind-prefix4p5s-track1-hops.jsonl --output outputs/offline-multiuser/dual-ab-hop-collision-analysis.json",
+  "interpretation": [
+    "The recording contains genuine simultaneous active hops and five exact nominal-grid coincidences",
+    "The board-specific CFO difference separates every nominal coincidence by at least 2.595 kHz in the modeled RF coordinate",
+    "Therefore 20/20 supports blind two-user discovery and recovery, but does not demonstrate recovery from same-narrowband-carrier collision",
+    "The next collision experiment must deliberately sweep residual CFO separation through 0 to 1 kHz while controlling time overlap and near-far ratio"
+  ],
+  "claim_limits": [
+    "Modeled center separation does not include modulation sidelobes, relative phase, channel response, power ratio or capture effect",
+    "This is one complete high-SNR bench-OTA realization, not a collision PER curve",
+    "All events are reconstructed from successfully decoded packets; board truth confirms that no transmitted packet is absent from this trace",
+    "The result is offline and does not establish realtime multi-user capacity or satellite performance"
+  ]
+}
