@@ -148,6 +148,14 @@ milestone only. Offline track association and identity recovery are still
 pending, and the non-overlap control remains required. See
 `validation/dual-ab-ota-cr13-iq-10.json`.
 
+The matching isolated controls are also retained: A-only 10 packets with B
+counter-proven inactive, and B-only 10 packets with A counter-proven inactive,
+using the same geometry and receiver settings. Noise-only, A-only, B-only and
+simultaneous A+B now form the minimum four-condition analysis matrix. Random
+hop/gap draws differ between runs, so the controls support parameter/template
+estimation rather than direct sample subtraction. Inventory:
+`validation/ab-ota-cr13-iq-dataset-matrix.json`.
+
 ## Publication-quality reporting
 
 For every plotted point retain the exact manifest, source commit, firmware hash

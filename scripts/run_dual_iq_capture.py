@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture one continuous B210 IQ file while two autonomous boards transmit."""
+"""Capture continuous B210 IQ for one or two bounded autonomous transmitters."""
 
 import argparse
 import hashlib
@@ -31,6 +31,7 @@ def sha256_file(path: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--boards", nargs="+", choices=("A", "B"), default=("A", "B"))
     parser.add_argument("--packets", type=int, default=10)
     parser.add_argument("--duration", type=float, default=48.0)
     parser.add_argument("--rate", type=float, default=2.5e6)
@@ -42,12 +43,14 @@ def main() -> int:
     args = parser.parse_args()
     if args.packets <= 0 or args.duration <= 0 or args.rate <= 0:
         parser.error("packets, duration and rate must be positive")
+    active_board_ids = tuple(dict.fromkeys(args.boards))
 
     project = Path(__file__).resolve().parents[1]
     output_dir = project / args.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    prefix = output_dir / f"dual-ab-{stamp}"
+    active_label = "".join(board_id.lower() for board_id in active_board_ids)
+    prefix = output_dir / f"{active_label}-active-{stamp}"
     capture_path = prefix.with_suffix(".cf32")
     log_path = prefix.with_suffix(".recorder.log")
     manifest_path = prefix.with_suffix(".manifest.json")
@@ -117,7 +120,7 @@ def main() -> int:
             raise RuntimeError("IQ recorder did not become ready")
         time.sleep(args.lead)
 
-        barrier = threading.Barrier(3)
+        barrier = threading.Barrier(len(active_board_ids) + 1)
 
         def start_board(board_id: str) -> None:
             connection = boards[board_id]
@@ -136,15 +139,15 @@ def main() -> int:
 
         start_threads = [
             threading.Thread(target=start_board, args=(board_id,))
-            for board_id in ("A", "B")
+            for board_id in active_board_ids
         ]
         for thread in start_threads:
             thread.start()
         barrier.wait()
         for thread in start_threads:
             thread.join()
-        if len(starts) != 2:
-            raise RuntimeError("one or both START commands failed")
+        if len(starts) != len(active_board_ids):
+            raise RuntimeError("one or more START commands failed")
 
         def stop_at_target(board_id: str) -> None:
             try:
@@ -181,7 +184,7 @@ def main() -> int:
 
         stop_threads = [
             threading.Thread(target=stop_at_target, args=(board_id,))
-            for board_id in ("A", "B")
+            for board_id in active_board_ids
         ]
         for thread in stop_threads:
             thread.start()
@@ -202,11 +205,19 @@ def main() -> int:
         if worker_errors:
             raise RuntimeError("; ".join(worker_errors))
 
-        start_sent = [starts[board_id]["command_sent_unix_ns"] for board_id in ("A", "B")]
+        inactive_board_ids = tuple(
+            board_id for board_id in ("A", "B") if board_id not in active_board_ids
+        )
+        inactive_after = {
+            board_id: read_status(boards[board_id]) for board_id in inactive_board_ids
+        }
+        start_sent = [
+            starts[board_id]["command_sent_unix_ns"] for board_id in active_board_ids
+        ]
         manifest = {
-            "schema": "lrfhss-dual-autotx-iq-capture-v1",
+            "schema": "lrfhss-bounded-autotx-iq-capture-v2",
             "date_utc": stamp,
-            "purpose": "Preserve complete single-RF-input IQ for two simultaneous LR-FHSS transmitters",
+            "purpose": "Preserve complete single-RF-input IQ for bounded LR-FHSS transmitters",
             "geometry": {
                 "description": "Board A, Board B and B210 RX A form an equilateral triangle",
                 "pairwise_distance_m": 0.15,
@@ -230,9 +241,23 @@ def main() -> int:
                     "after": after[board_id],
                     "transmitted_packets": int(after[board_id]["tx_ok"]) - int(before[board_id]["tx_ok"]),
                 }
-                for board_id in ("A", "B")
+                for board_id in active_board_ids
             },
-            "start_command_skew_us": (max(start_sent) - min(start_sent)) / 1000.0,
+            "inactive_boards": {
+                board_id: {
+                    "before": before[board_id],
+                    "after": inactive_after[board_id],
+                    "transmitted_packets": (
+                        int(inactive_after[board_id]["tx_ok"])
+                        - int(before[board_id]["tx_ok"])
+                    ),
+                }
+                for board_id in inactive_board_ids
+            },
+            "start_command_skew_us": (
+                (max(start_sent) - min(start_sent)) / 1000.0
+                if len(start_sent) > 1 else 0.0
+            ),
             "capture": {
                 "path": str(capture_path),
                 "format": "little-endian complex float32, interleaved IQ",

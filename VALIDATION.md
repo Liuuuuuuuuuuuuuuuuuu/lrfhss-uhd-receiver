@@ -640,3 +640,27 @@ time-frequency overlap, associate Header/hop tracks, recover both independent
 application identities, and classify isolated versus partial/full collisions.
 Curated paths, hashes and claim limits are in
 `validation/dual-ab-ota-cr13-iq-10.json`.
+
+### Matching A-only and B-only controls
+
+Without moving the three 15 cm triangle nodes or changing the B210 settings,
+two additional 48 s / 960 MB captures were recorded. In the A-only run, Board
+A session `0x0F6D0E21` sent sequences 10–19 with 10 TX successes and zero TX
+errors; Board B's `tx_ok` remained exactly 10 before and after. The IQ SHA-256
+is `9c625cf82ea5b40408d76a4a4561ca91d629d205c1519f3b65217e92bf745987`.
+
+In the B-only run, Board B session `0xB6051A00` sent sequences 10–19 with 10 TX
+successes and zero TX errors; Board A's `tx_ok` remained exactly 20 before and
+after. Its IQ SHA-256 is
+`31f4b053b8cb366857f643bda7d4866f56fe7fbcc8c45d6f7547462ed1023826`.
+Both inactive-board counter checks are part of the runtime manifests, rather
+than assumptions based only on sending STOP.
+
+Because hop IDs, gaps and application sequence fields are generated at run
+time, these controls cannot reproduce the simultaneous file bit-for-bit. They
+match PHY, RF settings, geometry and packet count, but are not waveforms that
+can be aligned and subtracted sample by sample. Together with the noise-only
+and A+B files they form a four-condition matrix suitable for estimating each
+board's CFO/power/channel template, validating identity on isolated packets,
+and then evaluating association in the mixture. The consolidated inventory is
+`validation/ab-ota-cr13-iq-dataset-matrix.json`.

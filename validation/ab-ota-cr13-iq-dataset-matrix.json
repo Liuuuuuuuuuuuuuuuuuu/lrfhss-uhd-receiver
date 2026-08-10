@@ -1,0 +1,107 @@
+{
+  "schema": "lrfhss-ab-ota-cr13-iq-dataset-matrix-v1",
+  "date_utc": "2026-08-10",
+  "objective": "Provide noise, per-transmitter and simultaneous-IQ controls for later two-user separation",
+  "common_configuration": {
+    "geometry": "Board A, Board B and B210 RF A/RX2 at the vertices of a 0.15 m equilateral triangle",
+    "antenna_state": "matching A/B transmit antennas; no node moved between requested captures",
+    "frequency_hz": 923200000,
+    "sample_rate_hz": 2500000,
+    "rx_gain_db": 0,
+    "tx_power_dbm": -9,
+    "phy_profile": "rp002-cr13",
+    "sync_word": "0x2C0F7995",
+    "coding_rate": "1/3",
+    "header_repetitions": 3,
+    "bandwidth_code": 8,
+    "random_hop_id_per_packet": true,
+    "random_gap_ms": [300, 900],
+    "capture_format": "little-endian complex float32, interleaved IQ"
+  },
+  "captures": {
+    "noise_only": {
+      "path": "outputs/ota/dual-cr13-iq/dual-ab-20260810T064907Z.cf32",
+      "active_boards": [],
+      "duration_sec": 17.899776,
+      "sample_count": 44749440,
+      "size_bytes": 357995520,
+      "sha256": "aeb02ecf17e045698585d48d253acd2ba831b0d44b3b1e05aa9377f46d316d89",
+      "truth": "both board counters remained unchanged at zero during this pretrial"
+    },
+    "a_only": {
+      "path": "outputs/ota/individual-cr13-iq/a-active-20260810T065911Z.cf32",
+      "active_boards": ["A"],
+      "duration_sec": 48.0,
+      "sample_count": 120000000,
+      "size_bytes": 960000000,
+      "sha256": "9c625cf82ea5b40408d76a4a4561ca91d629d205c1519f3b65217e92bf745987",
+      "runtime_manifest_sha256": "6a369abaed610e581bcf901382422e7b799bd9d26c10c2bdaca662aa627f1094",
+      "recorder_log_sha256": "42b9cc96ec169c5ae91adb6bd726d76d97c711454b674e377ef4557240eaa309",
+      "board_a": {
+        "session_id_hex": "0x0F6D0E21",
+        "sequence_range": [10, 19],
+        "transmitted_packets": 10,
+        "tx_errors": 0
+      },
+      "inactive_board_b": {
+        "tx_ok_before": 10,
+        "tx_ok_after": 10,
+        "transmitted_packets": 0
+      }
+    },
+    "b_only": {
+      "path": "outputs/ota/individual-cr13-iq/b-active-20260810T070009Z.cf32",
+      "active_boards": ["B"],
+      "duration_sec": 48.0,
+      "sample_count": 120000000,
+      "size_bytes": 960000000,
+      "sha256": "31f4b053b8cb366857f643bda7d4866f56fe7fbcc8c45d6f7547462ed1023826",
+      "runtime_manifest_sha256": "929564daf769ce91a17c299cb775880e2ab14892776c33d1f332e1468ac07b2d",
+      "recorder_log_sha256": "606670d6cf3655c3f2d7ffadbcd13d7337aff1e430108294dab4ed0a56ba6077",
+      "board_b": {
+        "session_id_hex": "0xB6051A00",
+        "sequence_range": [10, 19],
+        "transmitted_packets": 10,
+        "tx_errors": 0
+      },
+      "inactive_board_a": {
+        "tx_ok_before": 20,
+        "tx_ok_after": 20,
+        "transmitted_packets": 0
+      }
+    },
+    "a_plus_b_simultaneous": {
+      "path": "outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32",
+      "active_boards": ["A", "B"],
+      "duration_sec": 48.0,
+      "sample_count": 120000000,
+      "size_bytes": 960000000,
+      "sha256": "f93968f74c6007343c8bf3e9612af71f803a9aca4249460950649cbc4564430f",
+      "start_command_skew_us": 63.467,
+      "board_a": {
+        "session_id_hex": "0x0F6D0E21",
+        "sequence_range": [0, 9],
+        "transmitted_packets": 10,
+        "tx_errors": 0
+      },
+      "board_b": {
+        "session_id_hex": "0xB6051A00",
+        "sequence_range": [0, 9],
+        "transmitted_packets": 10,
+        "tx_errors": 0
+      }
+    }
+  },
+  "comparability": {
+    "controlled_equalities": "same PHY profile, TX power, frequency, receiver input/rate/gain, geometry, packet count and randomization policy",
+    "non_reproducible_fields": "individual captures use later sequence numbers and newly drawn hop IDs/gaps; oscillator phase and packet timing are not identical to the simultaneous file",
+    "consequence": "the individual captures are channel/transmitter controls, not sample-wise components that may be subtracted from the simultaneous IQ",
+    "recommended_use": "estimate per-board CFO/power/spectral templates and validate identity decoding on A-only/B-only before applying track association to the mixture"
+  },
+  "storage": {
+    "raw_iq_location": "/home/liuuu/lrfhss-uhd-receiver/outputs/ota",
+    "raw_iq_committed_to_git": false,
+    "total_retained_bytes_for_matrix": 3237995520
+  },
+  "status": "noise_a_only_b_only_and_simultaneous_iq_retained"
+}
