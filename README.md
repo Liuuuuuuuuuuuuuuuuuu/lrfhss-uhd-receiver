@@ -329,7 +329,7 @@ receiver 分成 producer 與 decoder worker：
 | FFT step | 8192 | 3.2768 ms |
 | window | Hann | — |
 | activity score | FFT peak power / median-bin power | — |
-| threshold | 35 dB | — |
+| threshold | 35 dB（預設，可用 <code>--detector-score-db</code> 調整） | — |
 | pre-guard | 60 ms | 150,000 samples |
 | end silence | 200 ms（預設，可調） | 500,000 samples |
 | post-guard | 60 ms | 150,000 samples |
@@ -692,6 +692,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - RP002 waveform smoke（2026-08-10）：CR 2/3 + 2 Headers 與 CR 1/3 + 3 Headers 各完成 20 TX / 20 unique realtime decode；兩輪均為 0 PHY reject、0 application error、0 UHD overflow/timeout、0 queue drop、0 CRC-aided recovery，並驗證 <code>0x2C0F7995</code>、BW code 8、Ngrid 60 與 per-packet random hop。紀錄於 <code>validation/board-b-rp002-waveform-smoke.json</code>；這是 923.2 MHz conducted waveform test，不是 AS923 regional compliance。
 - RP002 clean qualification：由乾淨 commit <code>891f3e3</code> 重建後，CR 2/3 與 CR 1/3 各通過 100/100，兩輪所有 PHY/system/application 錯誤計數均為 0。CR 2/3 的 100-packet TX window 為 199.914 秒、gross goodput 124.313 bit/s；CR 1/3 為 308.262 秒、81.456 bit/s。高 SNR 下尚未量出 coding-gain 差異，但已量出 1.542 倍 TX-window 成本；紀錄於 <code>validation/board-b-rp002-waveform-qualification-100.json</code>。
 - 首次 official-waveform Doppler replay：CR 1/3 baseline 與注入 +20 kHz CFO、200/500/1000 Hz/s 的版本均通過 Header/Payload/application/hop validation；linear fit 分別估得 206.9、501.9、997.7 Hz/s，detrended maximum residual 皆小於 68 Hz。2000 Hz/s 在 Header CRC 階段失敗，顯示目前 intra-hop fixed-frequency demod 的邊界；完整紀錄於 <code>validation/board-b-rp002-doppler-replay.json</code>。
+- AWGN acquisition exploration：預設 35 dB detector 在 −5/−6 dB replay 座標間先失效；降低 threshold 可把共同通過點推到 30 dB/−10 dB、25 dB/−15 dB。15 dB threshold、−20 dB 時 CR 1/3 完整 PASS，CR 2/3 則在 Header/hop PASS 後 payload CRC FAIL；這只是單 packet/seed 的假說生成結果，不是 coding gain 或 sensitivity 數字。紀錄於 <code>validation/board-b-rp002-awgn-exploration.json</code>。
 
 Unit tests 覆蓋：
 

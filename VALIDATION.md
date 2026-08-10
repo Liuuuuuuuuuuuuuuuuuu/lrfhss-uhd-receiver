@@ -490,3 +490,27 @@ exact implementation revision, binary hash, injected-file hashes and claim
 limits are in `validation/board-b-rp002-doppler-replay.json`. This is a
 single-packet deterministic boundary test, not yet a statistical
 PER-versus-Doppler curve.
+
+## Exploratory AWGN and detector-threshold boundary
+
+Matched saved bursts were prepared for CR 1/3 and CR 2/3 on the same conducted
+path. Added AWGN was defined relative to the mean power of each complete saved
+burst; this coordinate is not Eb/N0 or calibrated receiver sensitivity. With
+the default 35 dB spectral detector, both profiles passed at -5 dB and failed
+to form a Header-like hop at -6 dB. The acquisition threshold therefore hid
+the payload coding-rate difference.
+
+Making the detector threshold explicit on the CLI moved that boundary. Both
+profiles passed -10 dB at a 30 dB threshold and -15 dB at a 25 dB threshold.
+At -20 dB with a 15 dB detector threshold, both found the correct number of
+hops and passed Header CRC and hop tracking with three sync errors. CR 1/3 then
+passed payload CRC and application truth; CR 2/3 failed payload CRC after 19
+timing candidates. At -25 dB neither profile completed.
+
+This is the first condition suggesting the expected CR 1/3 robustness benefit,
+but it is only one packet and one noise seed using two distinct RF captures.
+It must not be reported as coding gain or a PER/sensitivity number. It instead
+defines the next experiment: many packets and seeds, separate acquisition /
+Header / payload / application outcomes, and a noise-only false-alarm curve
+for each detector threshold. Parameters and hashes are in
+`validation/board-b-rp002-awgn-exploration.json`.
