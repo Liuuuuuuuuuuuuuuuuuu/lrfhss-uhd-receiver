@@ -2,3 +2,5 @@
 /uhd_images/
 /outputs/
 /*.cf32
+__pycache__/
+*.py[cod]
