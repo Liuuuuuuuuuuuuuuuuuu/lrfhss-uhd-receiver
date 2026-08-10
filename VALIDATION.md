@@ -514,3 +514,32 @@ defines the next experiment: many packets and seeds, separate acquisition /
 Header / payload / application outcomes, and a noise-only false-alarm curve
 for each detector threshold. Parameters and hashes are in
 `validation/board-b-rp002-awgn-exploration.json`.
+
+### Multi-seed conditional AWGN sweep
+
+The replay controller was then committed and run from a clean tree. It creates
+each impaired IQ file in a private temporary directory, executes the complete
+receiver, classifies the failure stage and retains only compact JSON. Across
+180 unique profile/SNR/seed combinations at a 15 dB detector threshold, the
+full-validation pass counts were:
+
+| Added-noise coordinate | CR 1/3 | CR 2/3 |
+|---:|---:|---:|
+| -18 dB | 10/10 | 10/10 |
+| -19 dB | 20/20 | 17/20 |
+| -20 dB | 30/30 | 4/30 |
+| -21 dB | 16/20 | 0/20 |
+| -22 dB | 3/10 | 0/10 |
+
+At the key -20 dB point, CR 1/3's Wilson 95% interval is 0.886–1.000 and
+CR 2/3's is 0.053–0.297. All 26 CR 2/3 failures at that point reached payload
+decoding and failed payload CRC; this is consistent with the expected FEC
+mechanism rather than an acquisition artifact.
+
+The trials are not independent RF packets: each profile reuses one fixed
+captured waveform with independent noise seeds, and the profiles use different
+hop IDs and airtimes. The x-axis is added complex-noise power relative to mean
+saved-burst power, not Eb/N0. This is defensible evidence of a conditional FEC
+advantage in the replay harness, but not yet a coding-gain, sensitivity or
+packet-PER claim. Consolidated counts, Wilson intervals and raw-result hashes
+are in `validation/board-b-rp002-awgn-seed-sweep.json`.

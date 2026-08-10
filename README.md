@@ -693,6 +693,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - RP002 clean qualification：由乾淨 commit <code>891f3e3</code> 重建後，CR 2/3 與 CR 1/3 各通過 100/100，兩輪所有 PHY/system/application 錯誤計數均為 0。CR 2/3 的 100-packet TX window 為 199.914 秒、gross goodput 124.313 bit/s；CR 1/3 為 308.262 秒、81.456 bit/s。高 SNR 下尚未量出 coding-gain 差異，但已量出 1.542 倍 TX-window 成本；紀錄於 <code>validation/board-b-rp002-waveform-qualification-100.json</code>。
 - 首次 official-waveform Doppler replay：CR 1/3 baseline 與注入 +20 kHz CFO、200/500/1000 Hz/s 的版本均通過 Header/Payload/application/hop validation；linear fit 分別估得 206.9、501.9、997.7 Hz/s，detrended maximum residual 皆小於 68 Hz。2000 Hz/s 在 Header CRC 階段失敗，顯示目前 intra-hop fixed-frequency demod 的邊界；完整紀錄於 <code>validation/board-b-rp002-doppler-replay.json</code>。
 - AWGN acquisition exploration：預設 35 dB detector 在 −5/−6 dB replay 座標間先失效；降低 threshold 可把共同通過點推到 30 dB/−10 dB、25 dB/−15 dB。15 dB threshold、−20 dB 時 CR 1/3 完整 PASS，CR 2/3 則在 Header/hop PASS 後 payload CRC FAIL；這只是單 packet/seed 的假說生成結果，不是 coding gain 或 sensitivity 數字。紀錄於 <code>validation/board-b-rp002-awgn-exploration.json</code>。
+- Multi-seed AWGN replay：固定各 profile 的一包成功 IQ、使用獨立 noise seeds，在 −18/−19/−20/−21/−22 dB replay 座標分別得到 CR 1/3 的 10/10、20/20、30/30、16/20、3/10，以及 CR 2/3 的 10/10、17/20、4/30、0/20、0/10。−20 dB 的 26 個 CR 2/3 failures 全部是 payload CRC，顯示 acquisition 移開後可觀測 FEC 差異；但固定 waveform、不同 baseline 且非 Eb/N0，因此仍不宣稱 coding gain 或獨立封包 PER。紀錄於 <code>validation/board-b-rp002-awgn-seed-sweep.json</code>。
 
 Unit tests 覆蓋：
 
@@ -719,6 +720,7 @@ Unit tests 覆蓋：
 | <code>scripts/closed_loop_once.py</code> | 舊 bench-control firmware 的單包同步閉環 |
 | <code>scripts/run_autotx_trial.py</code> | bounded autonomous qualification |
 | <code>scripts/apply_iq_impairment.py</code> | cf32 CFO / Doppler / acceleration / AWGN 可重現注入與 hashes |
+| <code>scripts/run_awgn_sweep.py</code> | bounded multi-seed replay、failure-stage classification 與 Wilson intervals |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |
 | <code>scripts/replay_crc_aided_failures.sh</code> | retained reject IQ 的 primary/list A/B regression |
 | <code>tests/test_vectors.cpp</code> | C++ unit vectors |

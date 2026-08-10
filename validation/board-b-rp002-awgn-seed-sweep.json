@@ -1,0 +1,75 @@
+{
+  "schema": "lrfhss-rp002-awgn-seed-sweep-curated-v1",
+  "date_utc": "2026-08-10",
+  "method": "Conditional Monte Carlo: fixed successful CR-specific waveform baselines with independent seeded complex AWGN",
+  "sweep_tool_commit": "f6a3b63",
+  "receiver_binary_sha256": "5ebe5a0f054b37037357d7f0a7923171bf8147ae38455da32f8f54a1e0d8e2b3",
+  "sample_rate_hz": 2500000,
+  "detector_score_db": 15,
+  "seed_start": 20260810,
+  "snr_definition": "Added complex AWGN power relative to mean power of the complete saved burst; not Eb/N0",
+  "baselines": {
+    "cr13": {
+      "sha256": "56d57a49c2cda0397524929cc402722320e7eac692a4f2753d1ae0bad8e741fe",
+      "mean_capture_power": 0.000023743922696145708,
+      "fixed_packet": "session 42D155C3 sequence 103 hop 278"
+    },
+    "cr23": {
+      "sha256": "841c8adefc5bfea9031885d7f0a7923171bf8147ae38455da32f8f54a1e0d8e2b3",
+      "mean_capture_power": 0.000022481599142289445,
+      "fixed_packet": "session 14C14147 sequence 4 hop 148"
+    }
+  },
+  "consolidated_unique_trials": 180,
+  "results": [
+    {
+      "snr_db": -18,
+      "cr13": {"passes": 10, "trials": 10, "wilson_95": [0.7224672, 1.0], "failures": {}},
+      "cr23": {"passes": 10, "trials": 10, "wilson_95": [0.7224672, 1.0], "failures": {}}
+    },
+    {
+      "snr_db": -19,
+      "cr13": {"passes": 20, "trials": 20, "wilson_95": [0.83887484, 1.0], "failures": {}},
+      "cr23": {"passes": 17, "trials": 20, "wilson_95": [0.63958114, 0.94763125], "failures": {"payload_crc": 3}}
+    },
+    {
+      "snr_db": -20,
+      "cr13": {"passes": 30, "trials": 30, "wilson_95": [0.88648661, 1.0], "failures": {}},
+      "cr23": {"passes": 4, "trials": 30, "wilson_95": [0.05309655, 0.29681327], "failures": {"payload_crc": 26}}
+    },
+    {
+      "snr_db": -21,
+      "cr13": {"passes": 16, "trials": 20, "wilson_95": [0.58398257, 0.91934234], "failures": {"payload_crc": 3, "header_crc": 1}},
+      "cr23": {"passes": 0, "trials": 20, "wilson_95": [0.0, 0.16112516], "failures": {"payload_crc": 19, "header_crc": 1}}
+    },
+    {
+      "snr_db": -22,
+      "cr13": {"passes": 3, "trials": 10, "wilson_95": [0.10779127, 0.60322185], "failures": {"header_crc": 4, "payload_crc": 2, "decoder_error": 1}},
+      "cr23": {"passes": 0, "trials": 10, "wilson_95": [0.0, 0.2775328], "failures": {"payload_crc": 9, "header_crc": 1}}
+    }
+  ],
+  "raw_sweep_artifacts_not_committed": [
+    {
+      "path": "outputs/awgn-seed-sweep-10.json",
+      "sha256": "d105d306d0d00c0966cd993eb3c5b691812225c00dc33595dbda39a28f5b1b25",
+      "contents": "10 seeds at -18, -20 and -22 dB"
+    },
+    {
+      "path": "outputs/awgn-seed-sweep-minus20-30.json",
+      "sha256": "79d79e5d6ff3cd6234507882ec149a6d4a7178ea85c32364cc2c50ed068df40b",
+      "contents": "30 seeds at -20 dB; first 10 overlap the smaller sweep and supersede them in the consolidated table"
+    },
+    {
+      "path": "outputs/awgn-seed-sweep-transition-20.json",
+      "sha256": "5cec47c12533ad516c73868eafa8af5c1a6f8f06d2235a4e36e1229a29fdd78f",
+      "contents": "20 seeds at -19 and -21 dB"
+    }
+  ],
+  "interpretation": {
+    "observed": "After acquisition was held below the signal/noise FFT score, CR 1/3 retained a substantially higher conditional decode rate across the transition region; CR 2/3 failures were predominantly payload CRC failures",
+    "not_claimed": "The sparse replay coordinate is not calibrated Eb/N0, coding gain, RF sensitivity or independent-packet PER",
+    "dependence_limit": "Noise seeds are independent but every trial within one profile reuses one fixed RF packet; the two profiles use different captures, hop sequences and airtimes",
+    "next_gate": "Repeat over many independently captured packets per profile, pair channel conditions, add noise-only false-alarm trials, and translate to calibrated C/N0 or Eb/N0"
+  },
+  "qualification_status": "conditional_fec_advantage_observed_requires_independent_packet_campaign"
+}
