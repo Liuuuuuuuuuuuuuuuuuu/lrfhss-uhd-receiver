@@ -2,6 +2,7 @@
 """Separate two LR-FHSS users by their stable CFO-shifted frequency lattices."""
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -49,6 +50,13 @@ def main() -> int:
     parser.add_argument("--base-offset-hz", type=float, default=-12695.3125)
     parser.add_argument("--offset-a-hz", type=float, default=-2372.945)
     parser.add_argument("--offset-b-hz", type=float, default=255.9466)
+    parser.add_argument(
+        "--discovery-json",
+        help=(
+            "use the first two offset_hz values from mixture-only blind discovery; "
+            "the lower offset is routed to output-a and the higher to output-b"
+        ),
+    )
     parser.add_argument("--mask-half-width-hz", type=float, default=1000.0)
     parser.add_argument(
         "--activation-db", type=float, default=12.0,
@@ -57,6 +65,17 @@ def main() -> int:
     parser.add_argument("--min-active-frames", type=int, default=6)
     parser.add_argument("--activity-pad-frames", type=int, default=4)
     args = parser.parse_args()
+    if args.discovery_json:
+        discovery = json.loads(Path(args.discovery_json).read_text(encoding="utf-8"))
+        offsets = sorted(float(item["offset_hz"]) for item in discovery["lattices"])
+        if len(offsets) != 2:
+            parser.error("discovery JSON must contain exactly two lattices")
+        args.offset_a_hz, args.offset_b_hz = offsets
+        print(
+            "blind_offsets_hz "
+            f"output_a={args.offset_a_hz:.6f} output_b={args.offset_b_hz:.6f}",
+            flush=True,
+        )
     if args.rate <= 0 or args.nfft <= 0 or args.hop <= 0 or args.hop > args.nfft:
         parser.error("invalid rate/nfft/hop")
     if args.nfft % args.hop != 0:

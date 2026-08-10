@@ -1,9 +1,11 @@
-# LR-FHSS closed-loop experiment plan
+# Blind multi-user LR-FHSS / Direct-to-LEO IoT experiment plan
 
-This plan separates receiver bring-up, controlled conducted limits, LEO-like
-impairments, over-the-air validation and multi-user work. A later phase is not
-promoted merely because a small sample passed; each phase has an explicit gate
-and retains negative results.
+The historical single-user closed loop is now the calibrated foundation rather
+than the research endpoint. This plan separates receiver qualification,
+multi-user discovery/association, LEO-like dynamics, contact-window goodput and
+hardware evidence. A later phase is not promoted merely because a small sample
+passed; each phase has an explicit gate and retains negative results. The
+research thesis and publication boundary are defined in `RESEARCH_DIRECTION.md`.
 
 ## Evidence and safety rules
 
@@ -139,14 +141,16 @@ successive interference cancellation. A two-channel B210 test is useful for
 development but is not equivalent to two transmitters combined at one RF
 input, so both configurations must be labeled precisely.
 
-Status (2026-08-10): an intentionally simultaneous exploratory artifact now
-exists before the planned non-overlap gate. Boards A/B each transmitted 10
-RP002 CR 1/3 packets from matching antennas into one RF A/RX2 input in a 15 cm
-equilateral-triangle geometry. Board-side truth is exactly 10+10 with zero TX
-errors; 48 s / 960 MB of complete IQ was retained. This is a dataset-acquisition
-milestone only. Offline track association and identity recovery are still
-pending, and the non-overlap control remains required. See
-`validation/dual-ab-ota-cr13-iq-10.json`.
+Status (2026-08-10): Boards A/B each transmitted 10 RP002 CR 1/3 packets from
+matching antennas into one RF A/RX2 input in a 15 cm equilateral-triangle
+geometry. Board-side truth is exactly 10+10 with zero TX errors; 48 s / 960 MB
+of complete IQ was retained. Control-assisted CFO-lattice separation,
+Header-guided association and an RMS-qualified packetizer recovered both
+sessions, sequences 0–9, for 20/20 end-to-end valid packets with zero reject or
+missing sequence. Sixteen packet pairs overlap for 22.1313 s in total, including
+one completely overlapping 2.63003 s pair. This promotes the recording to a
+two-user offline baseline, not to a blind or realtime result. See
+`validation/dual-ab-ota-cr13-offline-decode.json`.
 
 The matching isolated controls are also retained: A-only 10 packets with B
 counter-proven inactive, and B-only 10 packets with A counter-proven inactive,
@@ -155,6 +159,48 @@ simultaneous A+B now form the minimum four-condition analysis matrix. Random
 hop/gap draws differ between runs, so the controls support parameter/template
 estimation rather than direct sample subtraction. Inventory:
 `validation/ab-ota-cr13-iq-dataset-matrix.json`.
+
+## Phase F — blind discovery and global association
+
+This is the active hardware-free research phase. F0/F1 passed on 2026-08-10;
+F2 is now active.
+
+1. **F0 blind grid-residual discovery — PASS.** Read only the A+B mixture, retain
+   multiple peaks per STFT frame, cluster residuals modulo the configured
+   25.390625 kHz grid, and estimate the active user count and CFO centers.
+2. **F1 held-out discovery gate — PASS.** Freeze an early discovery prefix before
+   tuning. Estimate tracks only on that prefix and apply them unchanged to the
+   remaining suffix. A-only/B-only CFO values and application identities are
+   prohibited inputs. A 4.5 s prefix found offsets -2258.30 and +381.47 Hz.
+   The 18 packets beginning after that prefix passed 18/18, and the full trace
+   passed 20/20. The two tracks were anonymous until application validation.
+3. **F2 hop-level collision truth.** Regenerate each decoded trajectory and
+   label packet overlap, hop overlap, nominal-grid equality and effective
+   frequency separation independently.
+4. **F3 global association.** Replace greedy candidate choice with a full
+   candidate graph that allows missing/surplus hops, prevents incompatible
+   candidate reuse and compares dynamic-programming/min-cost alternatives.
+5. **F4 conditional mixture matrix.** Mix isolated real packets with declared
+   time offset, amplitude ratio, CFO separation, per-user Doppler and AWGN.
+   Directly summing two receiver recordings also sums their noise and must not
+   be reported as an absolute SNR or OTA PER point.
+6. **F5 paced replay.** Feed source chunks at 2.5 MS/s wall-clock pace, replace
+   full derived-IQ files with bounded track buffers, and report CPU, RAM,
+   latency, queue occupancy and drops.
+
+Required baselines are the original single-peak receiver, fixed-control CFO,
+blind discovery without association, greedy association and global
+association. Development and validation traces must be disjoint.
+
+## Phase G — contact-window receiver/scheduler co-design
+
+After Phase F is stable, replay explicit orbit-derived CFO/Doppler/contact
+trajectories with multiple users. Score only application bits whose PHY and
+end-to-end validation complete before 5/10/30/60/120 s window close. Compare
+coding rate, Header repetitions, payload size, random gap, offered load and
+bounded retransmission while reporting device airtime/energy and receiver
+compute latency separately. This phase must use the measured receiver model;
+an occupancy-only network simulation is not a substitute for signal recovery.
 
 ## Publication-quality reporting
 
