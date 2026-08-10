@@ -911,6 +911,65 @@ HopTheory generate_hops(const Header& header, const Config& cfg, std::size_t cou
     return theory;
 }
 
+std::optional<std::vector<Hop>> associate_hop_track(
+    const std::vector<Hop>& candidates, const Header& header, const Config& cfg) {
+    const auto count = static_cast<std::size_t>(header.expected_total_hops);
+    if (count == 0 || header.header_hop_index >= candidates.size()) return std::nullopt;
+    const auto theory = generate_hops(header, cfg, count);
+    const double common_offset = header.header_rf_hz - theory.rf_hz.front();
+    const double header_duration = cfg.header_duration();
+    const double payload_duration = cfg.payload_duration();
+
+    std::vector<Hop> selected;
+    selected.reserve(count);
+    std::size_t previous = header.header_hop_index;
+    for (std::size_t expected_index = 0; expected_index < count; ++expected_index) {
+        const bool is_header = expected_index < static_cast<std::size_t>(header.header_count);
+        const double expected_start = is_header
+            ? header.header_start_time + expected_index * header_duration
+            : header.header_start_time + header.header_count * header_duration +
+                  (expected_index - static_cast<std::size_t>(header.header_count)) * payload_duration;
+        const double duration = is_header ? header_duration : payload_duration;
+        const double expected_center = expected_start + 0.5 * duration;
+        const double expected_rf = theory.rf_hz[expected_index] + common_offset;
+
+        std::size_t best = candidates.size();
+        double best_cost = std::numeric_limits<double>::infinity();
+        const std::size_t first = expected_index == 0 ? header.header_hop_index : previous + 1;
+        for (std::size_t candidate_index = first;
+             candidate_index < candidates.size(); ++candidate_index) {
+            if (expected_index == 0 && candidate_index != header.header_hop_index) break;
+            const auto& candidate = candidates[candidate_index];
+            if ((candidate.type == HopType::Header) != is_header) continue;
+            const double observed_center =
+                0.5 * (candidate.observed_start_sec + candidate.observed_end_sec);
+            const double time_error = std::abs(observed_center - expected_center);
+            const double frequency_error = std::abs(
+                cfg.center_frequency + candidate.frequency_offset_hz - expected_rf);
+            const double observed_duration =
+                candidate.observed_end_sec - candidate.observed_start_sec;
+            const double duration_error = std::abs(observed_duration - duration);
+            const double maximum_time_error = is_header ? 0.14 : 0.075;
+            if (time_error > maximum_time_error || frequency_error > 1500.0) continue;
+            const double cost = time_error / 0.020 + frequency_error / 500.0 +
+                                duration_error / 0.050;
+            if (cost < best_cost) {
+                best_cost = cost;
+                best = candidate_index;
+            }
+        }
+        if (best == candidates.size()) return std::nullopt;
+        auto hop = candidates[best];
+        hop.number = expected_index + 1;
+        hop.type = is_header ? HopType::Header : HopType::Payload;
+        hop.start_sec = expected_start;
+        hop.end_sec = expected_start + duration;
+        selected.push_back(hop);
+        previous = best;
+    }
+    return selected;
+}
+
 HopSequenceCheck verify_hops(const std::vector<Hop>& hops, const Header& header, const Config& cfg) {
     const auto theory = generate_hops(header, cfg, hops.size());
     std::vector<double> raw_error(hops.size());
@@ -1107,6 +1166,10 @@ DecodeResult decode(const std::vector<Sample>& iq, const Config& cfg) {
             if (static_cast<int>(result.hops.size()) < result.header.expected_total_hops) {
                 last_error = "packet burst is truncated";
                 continue;
+            }
+            if (const auto track = associate_hop_track(result.hops, result.header, cfg)) {
+                result.hops = *track;
+                result.header.header_hop_index = 0;
             }
             result.payload = decode_payload(iq, result.hops, result.header, cfg);
             result.hop_sequence = verify_hops(result.hops, result.header, cfg);

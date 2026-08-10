@@ -687,3 +687,52 @@ the detector sees mixed A/B activity but has no multi-user track association.
 Together with the strong unclipped spectra and two isolated end-to-end passes,
 it is not classified as file corruption or RF capture failure. Exact quick-
 check measurements are included in the consolidated dataset manifest.
+
+### Offline recovery of both simultaneous users
+
+The complete 48 s A+B source was then processed without modifying the retained
+recording. The isolated controls measured two stable frequency-grid offsets:
+approximately -2.37 kHz for A and +0.26 kHz for B relative to the RP002 FCC
+grid model. Their separation of about 2.63 kHz is much larger than one LR-FHSS
+GMSK tone, so a two-pass Hann STFT separated the corresponding repeated
+25.390625 kHz lattices. Each passband used a 500 Hz half-width. A 6 dB-above-
+median activity test and a minimum 15-frame persistence test rejected short
+wideband hop-transition artifacts. The broadband noise floor was retained so
+the existing maximum-to-median spectral detector remained calibrated.
+
+This reconstruction was first applied to the A-only control. All sequences
+10–19 still passed, with zero PHY or application failure, demonstrating that
+the transform itself did not corrupt an isolated waveform. In the mixture,
+valid Header CRCs supplied the hop-sequence ID, expected three Header replicas,
+18 payload fragments and theoretical time/frequency trajectory. A monotonic
+association step selected that track from surplus detected hops. It does not
+read the expected application sequence, PRBS or CRC answer. The payload still
+had to independently pass convolutional decoding invariants, CRC-16, the
+1 kHz theoretical-hop tolerance and the 32-byte application CRC32C/PRBS truth.
+
+The remaining packet-boundary problem was caused by very low-energy transition
+residue: it could exceed the spectral peak/median score while its total frame
+energy was far below a packet. The packetizer therefore gained an optional
+minimum-RMS gate, disabled by default for compatibility. On these derived
+streams, requiring both the existing 35 dB spectral score and frame RMS at
+least 0.001 cleanly separated all autonomous gaps; packet signal RMS was about
+0.00625 for B and 0.00870 for A, versus approximately 0.00014 derived-stream
+background.
+
+The final replay recovered A session `0x0F6D0E21` sequences 0–9 and B session
+`0xB6051A00` sequences 0–9: 20/20 unique complete messages, zero missing,
+duplicate, PHY reject or application failure. A's maximum per-packet hop
+residual ranged from 46.3 to 70.6 Hz; B's ranged from 51.7 to 93.5 Hz. The
+decoded burst intervals form 16 cross-user overlap pairs totaling 22.1313 s.
+A0/B0 overlap for the complete 2.63003 s decoded burst, and both payloads pass
+all gates. This establishes recovery of two simultaneously active identities
+from one B210 RF input for this retained capture.
+
+The result remains offline and control-assisted. It is one close-range,
+high-SNR, two-user realization; CFO centers came from isolated controls, and
+there is no claim yet for blind user discovery, coincident CFO, near-far
+sweeps, more than two users, realtime compute latency or same-hop collision
+statistics. It also remains an RP002 waveform/application experiment rather
+than LoRaWAN MAC or AS923 plan compliance. Commands, artifact hashes, overlap
+pairs, intermediate failures and exact limits are preserved in
+`validation/dual-ab-ota-cr13-offline-decode.json`.

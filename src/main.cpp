@@ -54,6 +54,7 @@ struct Options {
     double window_sec = 3.0;
     double step_sec = 1.5;
     double packetizer_end_silence_sec = 0.20;
+    double packetizer_min_rms = 0.0;
     double detector_score_db = 35.0;
     double run_seconds = 0.0;
     int repeat = 1;
@@ -66,10 +67,12 @@ void usage(const char* executable) {
     std::cout
         << "LR-FHSS C++/UHD receiver\n\n"
         << "Offline: " << executable << " --file capture.cf32 [--freq 923.2e6] [--rate 2.5e6]\n"
+        << "Replay:  " << executable << " --file capture.cf32 --stream --expect-autotx\n"
         << "Window:  " << executable << " --uhd [--channel 0] [--duration 2] [--repeat 0]\n"
         << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
         << "          [--run-seconds 60] [--jsonl events.jsonl]\n"
         << "          [--packetizer-end-silence 0.20]\n"
+        << "          [--packetizer-min-rms 0]\n"
         << "          [--detector-score-db 35]\n"
         << "          [--phy-profile legacy|rp002]\n"
         << "          [--payload-timing-list-size 3]\n"
@@ -110,6 +113,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--packetizer-end-silence") {
             options.packetizer_end_silence_sec = std::stod(value(i));
         }
+        else if (arg == "--packetizer-min-rms") options.packetizer_min_rms = std::stod(value(i));
         else if (arg == "--detector-score-db") options.detector_score_db = std::stod(value(i));
         else if (arg == "--run-seconds") options.run_seconds = std::stod(value(i));
         else if (arg == "--repeat") options.repeat = std::stoi(value(i));
@@ -123,7 +127,6 @@ Options parse(int argc, char** argv) {
     if (options.file.empty() == !options.uhd) {
         throw std::runtime_error("select exactly one input: --file or --uhd");
     }
-    if (options.stream && !options.uhd) throw std::runtime_error("--stream requires --uhd");
     if (options.window_sec <= 0 || options.step_sec <= 0 || options.step_sec > options.window_sec) {
         throw std::runtime_error("stream window/step must satisfy 0 < step <= window");
     }
@@ -133,6 +136,9 @@ Options parse(int argc, char** argv) {
     }
     if (options.packetizer_end_silence_sec <= 0.0) {
         throw std::runtime_error("--packetizer-end-silence must be positive");
+    }
+    if (options.packetizer_min_rms < 0.0) {
+        throw std::runtime_error("--packetizer-min-rms must be non-negative");
     }
     if (options.phy_profile != "legacy" && options.phy_profile != "rp002") {
         throw std::runtime_error("--phy-profile must be legacy or rp002");
@@ -185,6 +191,7 @@ void print_result(const lrfhss::DecodeResult& result) {
 struct WorkItem {
     std::uint64_t start_sample = 0;
     std::vector<lrfhss::Sample> samples;
+    double detector_peak_score_db = 0.0;
 };
 
 struct SessionStats {
@@ -206,6 +213,17 @@ class StreamVerifier {
 
     void process(const WorkItem& item, const lrfhss::Config& config) {
         ++decode_attempts_;
+        double power_sum = 0.0;
+        double power_max = 0.0;
+        for (const auto sample : item.samples) {
+            const double power = std::norm(sample);
+            power_sum += power;
+            power_max = std::max(power_max, power);
+        }
+        const double burst_rms = item.samples.empty()
+                                     ? 0.0
+                                     : std::sqrt(power_sum / item.samples.size());
+        const double burst_peak = std::sqrt(power_max);
         try {
             const auto decoded = lrfhss::decode(item.samples, config);
             if (!decoded.header.crc_pass || !decoded.payload.crc_pass ||
@@ -214,9 +232,13 @@ class StreamVerifier {
                 std::cout << "PHY REJECT sample=" << item.start_sample
                           << " sample_time=" << std::fixed << std::setprecision(3)
                           << static_cast<double>(item.start_sample) / rate_ << "s"
+                          << " burst_duration=" << item.samples.size() / rate_ << "s"
+                          << " detected_hops=" << decoded.hops.size()
                           << " header_crc=" << (decoded.header.crc_pass ? "PASS" : "FAIL")
                           << " payload_crc=" << (decoded.payload.crc_pass ? "PASS" : "FAIL")
                           << " hop_sequence=" << (decoded.hop_sequence.pass ? "PASS" : "FAIL")
+                          << " header_cfo=" << std::setprecision(1)
+                          << decoded.header.residual_cfo_hz << "Hz"
                           << " hop_residual=" << std::setprecision(1)
                           << decoded.hop_sequence.max_abs_residual_hz << "Hz"
                           << " doppler_rate="
@@ -225,6 +247,13 @@ class StreamVerifier {
                     json_ << "{\"type\":\"phy_reject\""
                           << ",\"channel\":" << options_.channel
                           << ",\"window_start_sample\":" << item.start_sample
+                          << ",\"burst_sample_count\":" << item.samples.size()
+                          << ",\"burst_duration_sec\":" << item.samples.size() / rate_
+                          << ",\"detected_hops\":" << decoded.hops.size()
+                          << ",\"header_hop_sequence\":"
+                          << decoded.header.hop_sequence
+                          << ",\"header_expected_total_hops\":"
+                          << decoded.header.expected_total_hops
                           << ",\"header_crc_pass\":"
                           << (decoded.header.crc_pass ? "true" : "false")
                           << ",\"payload_crc_pass\":"
@@ -239,8 +268,14 @@ class StreamVerifier {
                           << decoded.payload.crc_received
                           << ",\"payload_crc_calculated\":"
                           << decoded.payload.crc_calculated
+                          << ",\"header_residual_cfo_hz\":"
+                          << decoded.header.residual_cfo_hz
                           << ",\"hop_residual_hz\":"
                           << decoded.hop_sequence.max_abs_residual_hz
+                          << ",\"detector_peak_score_db\":"
+                          << item.detector_peak_score_db
+                          << ",\"burst_rms\":" << burst_rms
+                          << ",\"burst_peak\":" << burst_peak
                           << ",\"doppler_rate_hz_per_sec\":"
                           << decoded.hop_sequence.doppler_rate_hz_per_sec
                           << "}\n" << std::flush;
@@ -306,6 +341,9 @@ class StreamVerifier {
                 write_failure(item, "timing-recovered");
             }
             std::cout << " sample_time=" << std::fixed << std::setprecision(3) << sample_time << "s"
+                      << " burst_rms=" << std::setprecision(6) << burst_rms
+                      << " detector_peak=" << std::setprecision(1)
+                      << item.detector_peak_score_db << "dB"
                       << " hop_residual=" << std::setprecision(1)
                       << decoded.hop_sequence.max_abs_residual_hz << "Hz"
                       << " doppler_rate="
@@ -314,6 +352,8 @@ class StreamVerifier {
                 json_ << "{\"type\":\"packet\",\"unique\":" << (inserted ? "true" : "false")
                       << ",\"channel\":" << options_.channel
                       << ",\"window_start_sample\":" << item.start_sample
+                      << ",\"burst_sample_count\":" << item.samples.size()
+                      << ",\"burst_duration_sec\":" << item.samples.size() / rate_
                       << ",\"device\":\"" << app.device_id << "\""
                       << ",\"session_id\":" << app.session_id
                       << ",\"sequence\":" << app.sequence
@@ -345,6 +385,14 @@ class StreamVerifier {
                 }
                 json_
                       << ",\"hop_residual_hz\":" << decoded.hop_sequence.max_abs_residual_hz
+                      << ",\"hop_common_offset_hz\":"
+                      << decoded.hop_sequence.common_offset_hz
+                      << ",\"header_residual_cfo_hz\":"
+                      << decoded.header.residual_cfo_hz
+                      << ",\"detector_peak_score_db\":"
+                      << item.detector_peak_score_db
+                      << ",\"burst_rms\":" << burst_rms
+                      << ",\"burst_peak\":" << burst_peak
                       << ",\"doppler_rate_hz_per_sec\":"
                       << decoded.hop_sequence.doppler_rate_hz_per_sec
                       << "}\n" << std::flush;
@@ -508,10 +556,12 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
         packetizer.detector_nfft = effective_decoder_config.detector_nfft;
         packetizer.detector_step = effective_decoder_config.detector_step;
         packetizer.detector_score_db = effective_decoder_config.detector_score_db;
+        packetizer.detector_min_rms = options.packetizer_min_rms;
         packetizer.end_silence_sec = options.packetizer_end_silence_sec;
         assembler.emplace(packetizer);
         std::cerr << "UHD packetizer: spectral bursts, pre/post guard=60 ms, end silence="
-                  << options.packetizer_end_silence_sec * 1000.0 << " ms\n";
+                  << options.packetizer_end_silence_sec * 1000.0 << " ms, min RMS="
+                  << options.packetizer_min_rms << "\n";
     } else {
         std::cerr << "UHD packetizer: fixed windows " << options.window_sec
                   << " s / step " << options.step_sec << " s\n";
@@ -531,7 +581,8 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
                 auto bursts = assembler->push(
                     std::span<const lrfhss::Sample>(chunk.data(), count));
                 for (auto& burst : bursts) {
-                    enqueue(WorkItem{burst.start_sample, std::move(burst.samples)});
+                    enqueue(WorkItem{burst.start_sample, std::move(burst.samples),
+                                     burst.peak_score_db});
                 }
             } else {
                 history.insert(history.end(), chunk.begin(),
@@ -575,7 +626,8 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
     stream.stop();
     if (assembler) {
         for (auto& burst : assembler->flush()) {
-            enqueue(WorkItem{burst.start_sample, std::move(burst.samples)});
+            enqueue(WorkItem{burst.start_sample, std::move(burst.samples),
+                             burst.peak_score_db});
         }
     }
     {
@@ -588,6 +640,63 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
     const auto elapsed = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - started).count();
     verifier.summary(stream.stats(), elapsed);
+    return 0;
+}
+
+int run_file_stream(const Options& options, const lrfhss::Config& decoder_config) {
+    if (options.fixed_windows) {
+        throw std::runtime_error("offline --stream currently supports spectral packetization only");
+    }
+    static_assert(sizeof(lrfhss::Sample) == 2 * sizeof(float));
+    std::ifstream input(options.file, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot open IQ file: " + options.file);
+
+    auto effective_decoder_config = decoder_config;
+    effective_decoder_config.sample_rate = options.rate;
+    StreamVerifier verifier(options, options.rate);
+    lrfhss::BurstAssemblerConfig packetizer;
+    packetizer.sample_rate = options.rate;
+    packetizer.detector_nfft = effective_decoder_config.detector_nfft;
+    packetizer.detector_step = effective_decoder_config.detector_step;
+    packetizer.detector_score_db = effective_decoder_config.detector_score_db;
+    packetizer.detector_min_rms = options.packetizer_min_rms;
+    packetizer.end_silence_sec = options.packetizer_end_silence_sec;
+    lrfhss::SpectralBurstAssembler assembler(packetizer);
+    std::cerr << "file packetizer: spectral bursts, pre/post guard=60 ms, end silence="
+              << options.packetizer_end_silence_sec * 1000.0 << " ms, min RMS="
+              << options.packetizer_min_rms << "\n";
+
+    constexpr std::size_t chunk_samples = 262144;
+    std::vector<lrfhss::Sample> chunk(chunk_samples);
+    std::uint64_t total_samples = 0;
+    while (!g_stop.load()) {
+        input.read(reinterpret_cast<char*>(chunk.data()),
+                   static_cast<std::streamsize>(chunk.size() * sizeof(lrfhss::Sample)));
+        const auto byte_count = input.gcount();
+        if (byte_count < 0 || byte_count % static_cast<std::streamsize>(sizeof(lrfhss::Sample)) != 0) {
+            throw std::runtime_error("IQ file ends with a partial complex-float sample");
+        }
+        const auto count = static_cast<std::size_t>(byte_count) / sizeof(lrfhss::Sample);
+        if (count == 0) break;
+        total_samples += count;
+        auto bursts = assembler.push(
+            std::span<const lrfhss::Sample>(chunk.data(), count));
+        for (auto& burst : bursts) {
+            verifier.process(WorkItem{burst.start_sample, std::move(burst.samples),
+                                      burst.peak_score_db},
+                             effective_decoder_config);
+        }
+    }
+    if (input.bad()) throw std::runtime_error("error while reading IQ file: " + options.file);
+    for (auto& burst : assembler.flush()) {
+        verifier.process(WorkItem{burst.start_sample, std::move(burst.samples),
+                                  burst.peak_score_db},
+                         effective_decoder_config);
+    }
+    lrfhss::UhdStreamStats offline_stats;
+    offline_stats.received_samples = total_samples;
+    const double capture_duration = static_cast<double>(total_samples) / options.rate;
+    verifier.summary(offline_stats, capture_duration);
     return 0;
 }
 
@@ -614,7 +723,8 @@ int main(int argc, char** argv) {
 
         if (options.stream) {
 #ifdef LRFHSS_HAVE_UHD
-            return run_stream(options, config);
+            return options.uhd ? run_stream(options, config)
+                               : run_file_stream(options, config);
 #else
             throw std::runtime_error("this build does not include UHD support");
 #endif

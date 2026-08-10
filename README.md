@@ -330,6 +330,7 @@ receiver 分成 producer 與 decoder worker：
 | window | Hann | — |
 | activity score | FFT peak power / median-bin power | — |
 | threshold | 35 dB（預設，可用 <code>--detector-score-db</code> 調整） | — |
+| minimum frame RMS | 0（預設關閉，可用 <code>--packetizer-min-rms</code> 調整） | — |
 | pre-guard | 60 ms | 150,000 samples |
 | end silence | 200 ms（預設，可調） | 500,000 samples |
 | post-guard | 60 ms | 150,000 samples |
@@ -340,7 +341,7 @@ receiver 分成 producer 與 decoder worker：
 1. 對 IQ 乘 Hann window。
 2. FFT 後計算每個 bin 的 power。
 3. 以最高 bin power 除以所有 bin power 的 median，得到窄頻 carrier 相對 noise floor 的 score。
-4. score 超過 35 dB 即視為 active LR-FHSS-like carrier。
+4. score 超過 35 dB，且 frame RMS 不低於選配門檻，才視為 active LR-FHSS-like carrier；RMS 門檻為 0 時行為與原版相同。
 5. 第一個 active frame 出現時，burst start 回溯 60 ms。
 6. 每次 active frame 都更新 <code>last_active_end</code>。
 7. 若從最後 active frame 起已連續達到設定的 end-silence 沒有 activity，封包結束；預設 200 ms。
@@ -357,7 +358,7 @@ receiver 分成 producer 與 decoder worker：
 
 這個參數不會由 RF 自動推斷；實驗 manifest 必須記錄它，並且要和發射端最短 gap 一起解讀。完整失敗/修正對照在 <code>validation/board-b-tight-gap-sweep.json</code>。
 
-這個 packetizer 是 activity-based，不知道 Header 或 sequence。它解決目前單一發射端、具有明確 inter-packet silence 的邊界問題，但尚不能把同時間重疊的多個使用者分離；多對一階段需要加入 time-frequency track association、Header candidate clustering 或 SIC，而不能只沿用現在的單一 burst buffer。
+這個 packetizer 是 activity-based，不知道 Header 或 sequence。它能處理單一發射端的明確 inter-packet silence；在雙使用者離線流程中，必須先依 CFO lattice 分離，再用非零 minimum-RMS 排除低能量 transition residue。它本身不是 blind multi-user separator，也不等同 SIC。
 
 舊 fixed-window slicer 保留供 regression：
 
@@ -378,6 +379,8 @@ receiver 分成 producer 與 decoder worker：
 6. segment duration 大於 160 ms 分類成 Header；較短者分類成 payload fragment。
 7. 相鄰 hops 之間的 midpoint 用來估計 demodulation time boundary。
 8. 若 burst 中仍包含超過 200 ms 的 RF silence，再分成獨立 packet candidates。
+
+若 CRC-valid Header 宣告的 total hops 少於候選數，decoder 不再直接取最前面的 payload segments。它先由 hop-sequence ID 產生理論 RF 軌跡，以 Header 頻率估 common CFO，再依預期 Header/payload 時刻、頻率誤差、segment duration 與時間單調性，選出 Header 宣告數量的 track。候選仍必須在 1.5 kHz 頻率 gate 與 75 ms payload／140 ms Header 時間 gate 內；最後仍由 payload CRC 與 1 kHz hop residual gate 決定是否通過。這個 association 不讀 application sequence、PRBS 或 CRC 正解。
 
 目前 profile 的 Header 約 233.47 ms，payload fragment 約 102.4 ms，因此 160 ms threshold 能區分兩者。
 
@@ -417,7 +420,7 @@ Header CRC-8 的實作參數為：
 - MSB-first polynomial <code>0x2F</code>。
 - 對 32-bit PHDR 計算。
 
-CRC PASS 後才解析 payload length、CR、grid、hopping、BW、hop sequence 與 Header count，並計算應有的 payload fragments / total hops。若偵測到的 hops 少於 Header 宣告值，直接判定 <code>packet burst is truncated</code>，不以部分 payload 冒充成功。
+CRC PASS 後才解析 payload length、CR、grid、hopping、BW、hop sequence 與 Header count，並計算應有的 payload fragments / total hops。若偵測到的 hops 少於 Header 宣告值，直接判定 <code>packet burst is truncated</code>，不以部分 payload 冒充成功；若候選較多，則使用上一節的 Header-guided track association 選取，不把 surplus hops 直接塞入 payload 次序。
 
 ### 4.6 Payload fragments 到 FEC bitstream
 
@@ -510,6 +513,39 @@ PER = lost / transmitted
 ~~~
 
 這比用測試秒數除以推估週期更嚴謹，也不會把板子尚未完成或 STOP 邊界的封包算錯。
+
+### 4.10 雙使用者 retained-IQ 離線路徑
+
+目前完成的多對一方法是 control-assisted offline replay，不在 UHD producer thread 內執行：
+
+~~~text
+A-only / B-only controls
+-> 估計各板相對 RP002 grid 的 common CFO
+-> 對 A+B IQ 做兩遍 STFT 時頻活動分析
+-> 依 25.390625 kHz 重複格點、CFO offset 與 persistence 重建 A/B derived IQ
+-> spectral score + minimum frame RMS 各自 packetize
+-> CRC-valid Header 解出 hop ID / Header count / payload fragment count
+-> Header-guided time-frequency track association
+-> 原有 GMSK / FEC / CRC-16 / hop residual / application CRC32C 全驗證
+~~~
+
+本次資料集的可重播命令如下；兩個預設 CFO offset 是這組 control 的量測值，不應直接套到另一批板子或溫度條件：
+
+~~~bash
+python3 scripts/separate_cfo_lattices.py \
+  outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32 \
+  --output-a outputs/offline-multiuser/dual-ab-persist15-a.cf32 \
+  --output-b outputs/offline-multiuser/dual-ab-persist15-b.cf32 \
+  --activation-db 6 --mask-half-width-hz 500 --min-active-frames 15
+
+./build/lrfhss_rx \
+  --file outputs/offline-multiuser/dual-ab-persist15-a.cf32 --stream \
+  --rate 2.5e6 --freq 923.2e6 --phy-profile rp002 --expect-autotx \
+  --packetizer-end-silence 0.2 --packetizer-min-rms 0.001 \
+  --jsonl outputs/offline-multiuser/dual-ab-rms-a.jsonl
+~~~
+
+對 B derived IQ 使用相同 receiver 參數。source IQ 永遠以 read-only memmap 開啟；derived IQ、JSONL 與嘗試失敗檔留在 ignored outputs，Git 只保存 source、方法、SHA-256 與 compact validation manifest。
 
 ## 5. Realtime 的精確含義
 
@@ -698,6 +734,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - Board A 首次天線路徑 promotion：排除一輪因 Board B USB reset 自動重啟造成的雙通道污染後，RF B/RX2、channel 1、B210 gain 20 dB 依序通過 20/20 與 100/100；100 包序號 45–144 完整，0 PHY reject、0 application error、0 UHD overflow/timeout、0 queue drop，涵蓋 89 個 hop IDs。TX power 仍為 -9 dBm；20 dB 是接收增益。紀錄於 <code>validation/board-a-ota-rp002-cr23.json</code>，目前只宣告單發射端 bench OTA gate，不宣告 range、sensitivity、法規或 AS923 compliance。
 - 首次 A/B 同時發送、單一 RF input IQ retention：A、B 各用 RP002 CR 1/3 + 3 Headers 發送 10 包，兩個 START command 相差 63.467 us，板端各自確認 10 TX / 0 error；RF A/RX2 以 0 dB gain、2.5 MS/s 完整保留 48 秒／120M complex samples／960 MB IQ。三點為邊長 15 cm 正三角形。大型 IQ 留在 WSL，不進 Git；hash、session、sequence 與 noise-only pretrial 記於 <code>validation/dual-ab-ota-cr13-iq-10.json</code>。此階段只宣告資料完整保留，尚未宣告 multi-user decode rate。
 - 相同幾何 individual controls：保持三點位置與所有 RX/PHY 設定不變，另錄 A-only、B-only 各 10 包／48 秒／960 MB；兩輪皆由另一塊板 before/after counter 證明 0 TX。加上 noise-only 與 A+B simultaneous，形成四條件 IQ matrix。隨機 hop/gap 與 sequence 不可能 bitwise 重現，因此 individual IQ 用於 CFO／通道／身分模板，不可直接從 mixture 做 sample-wise subtraction。完整 inventory 在 <code>validation/ab-ota-cr13-iq-dataset-matrix.json</code>。
+- A/B simultaneous offline decode：以 individual controls 估計兩板相差約 2.63 kHz 的 CFO lattice，經 500 Hz half-width、15-frame persistence 的兩通道 STFT 分離，再用 CRC-valid Header 所定義的時間／頻率軌跡做 hop association；packetizer 額外使用 0.001 frame-RMS gate。單一 RF A/RX2 的 48 秒 mixture 最終恢復 A 0–9 與 B 0–9 共 20/20，0 missing／PHY reject／application failure。共有 16 組跨使用者 packet overlap、合計 22.1313 秒，A0/B0 完整重疊 2.63003 秒仍雙方全驗證通過。這是 control-assisted offline 結果，尚非 blind/realtime multi-user receiver；完整 hashes 與限制在 <code>validation/dual-ab-ota-cr13-offline-decode.json</code>。
 
 Unit tests 覆蓋：
 
@@ -724,6 +761,7 @@ Unit tests 覆蓋：
 | <code>scripts/closed_loop_once.py</code> | 舊 bench-control firmware 的單包同步閉環 |
 | <code>scripts/run_autotx_trial.py</code> | bounded autonomous qualification |
 | <code>scripts/run_dual_iq_capture.py</code> | 控制 A-only、B-only 或同步 A+B bounded TX，並保留單一 B210 input 的完整連續 IQ與 inactive-board counter truth |
+| <code>scripts/separate_cfo_lattices.py</code> | 依 control-estimated CFO lattice 與時頻持續性，從單一 input mixture 產生兩條可重播的衍生 IQ |
 | <code>scripts/apply_iq_impairment.py</code> | cf32 CFO / Doppler / acceleration / AWGN 可重現注入與 hashes |
 | <code>scripts/run_awgn_sweep.py</code> | bounded multi-seed replay、failure-stage classification 與 Wilson intervals |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |
@@ -739,8 +777,8 @@ Unit tests 覆蓋：
 ### 9.1 目前已知限制
 
 - decoder 可用 <code>--phy-profile legacy|rp002</code> 切換 sync，CR/BW/Header count 由 PHY Header 驅動；尚未加入完整 regional channel-plan abstraction。
-- activity packetizer 假設 packet 間存在可觀測 silence，且 closing threshold 必須小於最短 gap；目前最緊實測配對為 60–150 ms gap / 35 ms threshold。
-- 同一 burst 目前只會形成單一 packet candidate track，不支援兩個同時重疊的 LR1121。
+- activity packetizer 假設 packet 間存在可觀測 silence，且 closing threshold 必須小於最短 gap；目前最緊實測配對為 60–150 ms gap / 35 ms threshold。可選的 <code>--packetizer-min-rms</code> 能排除低總能量但高 peak/median score 的分離殘留，預設 0 表示不啟用。
+- 已能從一份兩板同時發送 IQ，以 control-estimated CFO lattice、Header-guided hop association 離線恢復兩條 10/10 stream；尚未完成 blind CFO/user discovery、realtime STFT path、coincident-CFO／near-far／三使用者以上或一般化 SIC。
 - queue depth 是保護 UHD continuity 的 bounded resource；CPU 跟不上時會明確 drop job。
 - hop validator 已擬合整包 common CFO 與線性 Doppler rate；單一 hop 內仍用 fixed-frequency demod，尚無 acceleration 或跨 packet trajectory model。
 - 沒有 LoRaWAN MAC、join、keys、MIC、network server 或 gateway forwarder。
@@ -755,8 +793,8 @@ Unit tests 覆蓋：
 4. 加入可控 CFO、Doppler rate、amplitude fade、短 pass window 與 burst traffic model。
 5. 以已通過的 Board A 100-packet OTA 為基準，補記天線型號／增益、距離、方向與環境，掃描 RX gain 和距離並附信賴區間。
 6. Board A/B time-division 多對一，先避免碰撞並防止 USB reset 導致非預期 autonomous TX。
-7. 加入部分與完全重疊 collision matrix。
-8. 實作 multi-track packetizer / Header clustering / possible SIC。
+7. 以已通過的雙使用者 offline baseline 擴充部分／完全重疊、CFO separation 與 near-far collision matrix，並統計 hop-level 而非只有 packet-level overlap。
+8. 把目前 control-assisted CFO lattice 分離搬入 bounded realtime path，再加入 blind Header clustering、動態 user discovery 與 possible SIC。
 9. 另開 LoRaWAN-compliant profile，不與目前 ground-truth profile 混在同一驗證步驟。
 10. 最後才做 LEO window 中的 goodput maximization、排程與可能的 retransmission policy。
 

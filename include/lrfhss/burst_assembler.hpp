@@ -14,6 +14,7 @@ struct BurstAssemblerConfig {
     std::size_t detector_nfft = 32768;
     std::size_t detector_step = 8192;
     double detector_score_db = 35.0;
+    double detector_min_rms = 0.0;
     double end_silence_sec = 0.20;
     double pre_guard_sec = 0.060;
     double post_guard_sec = 0.060;

@@ -96,6 +96,16 @@ int main() {
                     bursts[1].start_sample + bursts[1].samples.size() >= 15'000,
                 "second spectral burst guard coverage failed");
 
+        auto rms_config = burst_config;
+        rms_config.detector_min_rms = 2.0;
+        lrfhss::SpectralBurstAssembler rms_gated(rms_config);
+        auto rms_bursts = rms_gated.push(synthetic);
+        auto rms_flushed = rms_gated.flush();
+        rms_bursts.insert(rms_bursts.end(),
+                          std::make_move_iterator(rms_flushed.begin()),
+                          std::make_move_iterator(rms_flushed.end()));
+        require(rms_bursts.empty(), "minimum-RMS packetizer gate failed");
+
         std::vector<int> header_data;
         append(header_data, 32, 8);  // payload length
         append(header_data, 0, 3);   // GMSK

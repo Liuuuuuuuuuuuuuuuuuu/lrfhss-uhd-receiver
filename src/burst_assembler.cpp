@@ -71,10 +71,13 @@ class SpectralBurstAssembler::Impl {
 
     double score(std::uint64_t frame_start) {
         const auto offset = static_cast<std::size_t>(frame_start - buffer_start);
+        double sample_power = 0.0;
         for (std::size_t index = 0; index < config.detector_nfft; ++index) {
+            sample_power += std::norm(buffer[offset + index]);
             input[index][0] = buffer[offset + index].real() * window[index];
             input[index][1] = buffer[offset + index].imag() * window[index];
         }
+        frame_rms = std::sqrt(sample_power / config.detector_nfft);
         fftwf_execute(plan);
         float maximum = 0.0F;
         for (std::size_t index = 0; index < config.detector_nfft; ++index) {
@@ -125,6 +128,7 @@ class SpectralBurstAssembler::Impl {
     std::uint64_t burst_start = 0;
     std::uint64_t last_active_end = 0;
     double burst_peak_score = 0.0;
+    double frame_rms = 0.0;
     std::uint64_t pre_guard = 0;
     std::uint64_t post_guard = 0;
     std::uint64_t end_silence = 0;
@@ -149,7 +153,8 @@ std::vector<SampleBurst> SpectralBurstAssembler::push(std::span<const Sample> sa
     while (impl_->next_frame + impl_->config.detector_nfft <= impl_->total) {
         const auto frame_start = impl_->next_frame;
         const double frame_score = impl_->score(frame_start);
-        const bool active = frame_score > impl_->config.detector_score_db;
+        const bool active = frame_score > impl_->config.detector_score_db &&
+                            impl_->frame_rms >= impl_->config.detector_min_rms;
         if (active) {
             if (!impl_->in_burst) {
                 impl_->in_burst = true;

@@ -1,0 +1,159 @@
+{
+  "schema": "lrfhss.validation.multiuser-offline.v1",
+  "date_local": "2026-08-10",
+  "objective": "Recover both autonomous 32-byte packet streams from the retained simultaneous A+B single-input OTA IQ without modifying the source recording",
+  "source": {
+    "path": "outputs/ota/dual-cr13-iq/dual-ab-20260810T064943Z.cf32",
+    "format": "little-endian complex float32",
+    "sample_rate_sps": 2500000,
+    "center_frequency_hz": 923200000,
+    "sample_count": 120000000,
+    "duration_sec": 48.0,
+    "byte_count": 960000000,
+    "sha256": "f93968f74c6007343c8bf3e9612af71f803a9aca4249460950649cbc4564430f",
+    "read_only": true
+  },
+  "waveform": {
+    "profile": "rp002",
+    "sync_word": "0x2C0F7995",
+    "coding_rate": "1/3",
+    "header_repetitions": 3,
+    "grid_step_hz": 25390.625,
+    "bandwidth_code": 8,
+    "occupied_channel_width_khz": 1523.4,
+    "payload_bytes": 32,
+    "per_packet_random_hop_id": true,
+    "per_packet_random_gap_ms": [300, 900]
+  },
+  "method": {
+    "cfo_training_source": "matching A-only and B-only controls with inactive-board counter truth",
+    "configured_common_offset_hz": {
+      "A": -2372.945,
+      "B": 255.9466
+    },
+    "separator": {
+      "script": "scripts/separate_cfo_lattices.py",
+      "nfft": 32768,
+      "hop_samples": 8192,
+      "window": "Hann",
+      "mask_half_width_hz": 500.0,
+      "activation_db_above_frame_median": 6.0,
+      "minimum_persistent_frames": 15,
+      "activity_pad_frames": 4,
+      "broadband_noise_floor_preserved": true,
+      "selection_uses_payload_or_crc_truth": false
+    },
+    "decoder": {
+      "header_gate": "CRC-8",
+      "track_association": "Header-derived expected time/frequency trajectory with monotonic candidate selection",
+      "payload_gate": "CRC-16 plus convolutional tail invariant",
+      "application_gate": "device/session/sequence structure, CRC32C and deterministic PRBS",
+      "hop_gate_tolerance_hz": 1000.0
+    },
+    "packetizer": {
+      "spectral_score_threshold_db": 35.0,
+      "minimum_frame_rms": 0.001,
+      "end_silence_ms": 200.0
+    }
+  },
+  "derived_artifacts": {
+    "A": {
+      "path": "outputs/offline-multiuser/dual-ab-persist15-a.cf32",
+      "byte_count": 960000000,
+      "sha256": "858fc0875cc9266838460fd55e6627abc6ddc8fbeb0bc8c46ae3594073e8f848",
+      "events": "outputs/offline-multiuser/dual-ab-rms-a.jsonl",
+      "events_sha256": "5afeaa5f10999f455e36cb1e61ee974087bfe1ea4457389071e0fc2950515a05"
+    },
+    "B": {
+      "path": "outputs/offline-multiuser/dual-ab-persist15-b.cf32",
+      "byte_count": 960000000,
+      "sha256": "1d4285e452f7badf1c28036ef6c40f26e8d71a9efbbffc6e060b8734f6b6555d",
+      "events": "outputs/offline-multiuser/dual-ab-rms-b.jsonl",
+      "events_sha256": "b19259865fc945aa9a2af2b9700348269632b8b6532fca97b884c7c897919435"
+    },
+    "git_policy": "large derived IQ and runtime JSONL remain ignored; hashes and compact evidence are committed"
+  },
+  "control_result": {
+    "input": "A-only source passed through the same 500 Hz lattice reconstruction",
+    "sequence_range": [10, 19],
+    "unique_valid": 10,
+    "phy_rejected": 0,
+    "application_failures": 0,
+    "interpretation": "The reconstruction does not itself corrupt an isolated LR-FHSS stream"
+  },
+  "result": {
+    "A": {
+      "device": "A",
+      "session": "0x0F6D0E21",
+      "transmitted": 10,
+      "sequence_range": [0, 9],
+      "unique_valid": 10,
+      "missing": 0,
+      "phy_rejected": 0,
+      "application_failures": 0,
+      "duplicates": 0,
+      "hop_residual_hz_min_max": [46.2632, 70.5603],
+      "mean_burst_rms": 0.008703276,
+      "mean_common_offset_hz": -2265.806,
+      "common_offset_hz_min_max": [-2291.52, -2245.64]
+    },
+    "B": {
+      "device": "B",
+      "session": "0xB6051A00",
+      "transmitted": 10,
+      "sequence_range": [0, 9],
+      "unique_valid": 10,
+      "missing": 0,
+      "phy_rejected": 0,
+      "application_failures": 0,
+      "duplicates": 0,
+      "hop_residual_hz_min_max": [51.7334, 93.5338],
+      "mean_burst_rms": 0.006254042,
+      "mean_common_offset_hz": 346.6551,
+      "common_offset_hz_min_max": [319.729, 373.24]
+    },
+    "combined": {
+      "transmitted": 20,
+      "unique_valid": 20,
+      "recovery_rate": 1.0,
+      "phy_rejected": 0,
+      "application_failures": 0,
+      "packet_overlap_pairs": 16,
+      "total_pairwise_overlap_sec": 22.1313056,
+      "minimum_nonzero_overlap_sec": 0.2183052,
+      "maximum_overlap_sec": 2.63003,
+      "fully_overlapped_pair": ["A0", "B0"]
+    }
+  },
+  "overlap_pairs": [
+    {"A": 0, "B": 0, "seconds": 2.630030},
+    {"A": 1, "B": 1, "seconds": 2.282689},
+    {"A": 2, "B": 2, "seconds": 2.341672},
+    {"A": 3, "B": 3, "seconds": 2.145064},
+    {"A": 3, "B": 4, "seconds": 0.2183052},
+    {"A": 4, "B": 4, "seconds": 1.689585},
+    {"A": 4, "B": 5, "seconds": 0.460785},
+    {"A": 5, "B": 5, "seconds": 1.640436},
+    {"A": 5, "B": 6, "seconds": 0.618075},
+    {"A": 6, "B": 6, "seconds": 1.335694},
+    {"A": 6, "B": 7, "seconds": 0.801572},
+    {"A": 7, "B": 7, "seconds": 1.627329},
+    {"A": 7, "B": 8, "seconds": 0.251073},
+    {"A": 8, "B": 8, "seconds": 1.666648},
+    {"A": 8, "B": 9, "seconds": 0.654120},
+    {"A": 9, "B": 9, "seconds": 1.768228}
+  ],
+  "negative_and_intermediate_results": [
+    "Direct single-track replay of the mixture produced zero valid packets because union activity merged both users",
+    "CFO masking without a packetizer RMS floor retained low-energy hop-transition residue and initially recovered only the first packet per user",
+    "Header-guided hop association recovered 8 of 10 A packets before the remaining two packetizer merges were separated",
+    "Adding the 0.001 frame-RMS floor separated all ten bursts on both derived streams"
+  ],
+  "claim_limits": [
+    "This is offline recovery from one retained high-SNR close-range two-user capture, not a realtime throughput result",
+    "The CFO lattice centers were estimated from matched isolated controls, so this is not yet blind multi-user acquisition",
+    "The method assumes resolvable oscillator/CFO lattices and does not establish performance for coincident CFO, near-far sweeps or more than two users",
+    "The result is RP002 waveform validation with the project application truth, not LoRaWAN MAC or AS923 regional compliance",
+    "Packet-level time overlap does not by itself quantify same-hop spectral collision or general collision tolerance"
+  ]
+}
