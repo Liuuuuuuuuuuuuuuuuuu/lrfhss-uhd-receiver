@@ -45,6 +45,7 @@ struct Options {
     std::string device = "type=b200";
     std::string antenna = "RX2";
     std::string images = "uhd_images";
+    std::string phy_profile = "legacy";
     double rate = 2.5e6;
     double frequency = 923.2e6;
     double gain = 30;
@@ -67,6 +68,7 @@ void usage(const char* executable) {
         << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
         << "          [--run-seconds 60] [--jsonl events.jsonl]\n"
         << "          [--packetizer-end-silence 0.20]\n"
+        << "          [--phy-profile legacy|rp002]\n"
         << "          [--payload-timing-list-size 3]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
@@ -92,6 +94,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--device") options.device = value(i);
         else if (arg == "--antenna") options.antenna = value(i);
         else if (arg == "--images") options.images = value(i);
+        else if (arg == "--phy-profile") options.phy_profile = value(i);
         else if (arg == "--rate") options.rate = std::stod(value(i));
         else if (arg == "--freq") options.frequency = std::stod(value(i));
         else if (arg == "--gain") options.gain = std::stod(value(i));
@@ -124,6 +127,9 @@ Options parse(int argc, char** argv) {
     }
     if (options.packetizer_end_silence_sec <= 0.0) {
         throw std::runtime_error("--packetizer-end-silence must be positive");
+    }
+    if (options.phy_profile != "legacy" && options.phy_profile != "rp002") {
+        throw std::runtime_error("--phy-profile must be legacy or rp002");
     }
     return options;
 }
@@ -419,6 +425,8 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
     lrfhss::UhdRxStream stream(capture);
 
     const auto rate = stream.actual_rate();
+    auto effective_decoder_config = decoder_config;
+    effective_decoder_config.sample_rate = rate;
     const auto window_samples = static_cast<std::uint64_t>(rate * options.window_sec);
     const auto step_samples = static_cast<std::uint64_t>(rate * options.step_sec);
     if (window_samples == 0 || step_samples == 0) throw std::runtime_error("invalid stream sample counts");
@@ -451,7 +459,7 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
                     item = std::move(queue.front());
                     queue.pop_front();
                 }
-                verifier.process(item, decoder_config);
+                verifier.process(item, effective_decoder_config);
             }
         } catch (...) {
             worker_error = std::current_exception();
@@ -471,9 +479,9 @@ int run_stream(const Options& options, const lrfhss::Config& decoder_config) {
     if (!options.fixed_windows) {
         lrfhss::BurstAssemblerConfig packetizer;
         packetizer.sample_rate = rate;
-        packetizer.detector_nfft = decoder_config.detector_nfft;
-        packetizer.detector_step = decoder_config.detector_step;
-        packetizer.detector_score_db = decoder_config.detector_score_db;
+        packetizer.detector_nfft = effective_decoder_config.detector_nfft;
+        packetizer.detector_step = effective_decoder_config.detector_step;
+        packetizer.detector_score_db = effective_decoder_config.detector_score_db;
         packetizer.end_silence_sec = options.packetizer_end_silence_sec;
         assembler.emplace(packetizer);
         std::cerr << "UHD packetizer: spectral bursts, pre/post guard=60 ms, end silence="
@@ -575,6 +583,7 @@ int main(int argc, char** argv) {
         config.sample_rate = options.rate;
         config.center_frequency = options.frequency;
         config.payload_timing_list_size = options.payload_timing_list_size;
+        config.sync_word = options.phy_profile == "rp002" ? 0x2C0F7995U : 0x12AD101BU;
 
         if (options.stream) {
 #ifdef LRFHSS_HAVE_UHD

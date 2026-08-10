@@ -41,6 +41,13 @@
 #ifndef AUTOTX_BUILD_TAG
 #define AUTOTX_BUILD_TAG local
 #endif
+#ifndef AUTOTX_PHY_PROFILE
+#define AUTOTX_PHY_PROFILE 0
+#endif
+
+#define AUTOTX_PHY_LEGACY 0
+#define AUTOTX_PHY_RP002_CR13 1
+#define AUTOTX_PHY_RP002_CR23 2
 
 namespace {
 
@@ -48,17 +55,36 @@ constexpr uint32_t kBootMagic = 0x4C464253UL;  // LFBS
 constexpr uint32_t kBootCheckXor = 0xA53C91E7UL;
 constexpr size_t kPayloadSize = 32;
 constexpr char kBoardId = AUTOTX_STRINGIFY(AUTOTX_BOARD_ID)[0];
+#if AUTOTX_PHY_PROFILE == AUTOTX_PHY_LEGACY
+constexpr char kPhyName[] = "legacy-cr56";
 constexpr uint8_t kBandwidth = RADIOLIB_LRXXXX_LR_FHSS_BW_1574_2;
 constexpr uint8_t kCodingRate = RADIOLIB_LRXXXX_LR_FHSS_CR_5_6;
 constexpr uint8_t kHeaderCount = 3;
-// BW 1574.2 kHz on the FCC grid gives Ngrid=62: six polynomials, 64 seeds each.
+constexpr uint8_t kSyncWord[] = {0x12, 0xAD, 0x10, 0x1B};
+#elif AUTOTX_PHY_PROFILE == AUTOTX_PHY_RP002_CR13
+constexpr char kPhyName[] = "rp002-cr13";
+constexpr uint8_t kBandwidth = RADIOLIB_LRXXXX_LR_FHSS_BW_1523_4;
+constexpr uint8_t kCodingRate = RADIOLIB_LRXXXX_LR_FHSS_CR_1_3;
+constexpr uint8_t kHeaderCount = 3;
+constexpr uint8_t kSyncWord[] = {0x2C, 0x0F, 0x79, 0x95};
+#elif AUTOTX_PHY_PROFILE == AUTOTX_PHY_RP002_CR23
+constexpr char kPhyName[] = "rp002-cr23";
+constexpr uint8_t kBandwidth = RADIOLIB_LRXXXX_LR_FHSS_BW_1523_4;
+constexpr uint8_t kCodingRate = RADIOLIB_LRXXXX_LR_FHSS_CR_2_3;
+constexpr uint8_t kHeaderCount = 2;
+constexpr uint8_t kSyncWord[] = {0x2C, 0x0F, 0x79, 0x95};
+#else
+#error "AUTOTX_PHY_PROFILE must be 0 (legacy), 1 (RP002 CR1/3), or 2 (RP002 CR2/3)"
+#endif
+// BW 1574.2/Ngrid=62 and BW 1523.4/Ngrid=60 both use six
+// 6-bit polynomials: 6 * 64 valid sequence IDs.
 constexpr uint16_t kHopSequenceCount = 6U * 64U;
 static_assert(AUTOTX_GAP_MIN_MS <= AUTOTX_GAP_MAX_MS,
               "AUTOTX_GAP_MIN_MS must not exceed AUTOTX_GAP_MAX_MS");
 static_assert(AUTOTX_GAP_MAX_MS <= 0xFFFFUL,
               "AUTOTX_GAP_MAX_MS must fit the payload metadata field");
 static_assert(AUTOTX_HOP_SEQUENCE < kHopSequenceCount,
-              "AUTOTX_HOP_SEQUENCE is invalid for BW 1574.2/FCC grid");
+              "AUTOTX_HOP_SEQUENCE is invalid for the selected FCC-grid profile");
 
 constexpr uint32_t kRfSwitchPins[] = {
     RADIOLIB_LR11X0_DIO5, RADIOLIB_LR11X0_DIO6,
@@ -225,7 +251,20 @@ void printStatus() {
   Serial.print(" last_config=");
   Serial.print(g_lastConfigCode);
   Serial.print(" last_tx=");
-  Serial.println(g_lastTransmitCode);
+  Serial.print(g_lastTransmitCode);
+  Serial.print(" phy=");
+  Serial.print(kPhyName);
+  Serial.print(" sync=0x");
+  for (size_t i = 0; i < sizeof(kSyncWord); ++i) {
+    if (kSyncWord[i] < 0x10) Serial.print('0');
+    Serial.print(kSyncWord[i], HEX);
+  }
+  Serial.print(" cr=");
+  Serial.print(kCodingRate);
+  Serial.print(" headers=");
+  Serial.print(kHeaderCount);
+  Serial.print(" bw=");
+  Serial.println(kBandwidth);
 }
 
 void handleCommand(const char* command) {
@@ -273,6 +312,15 @@ void setup() {
       false,
       AUTOTX_POWER_DBM,
       0.0f);  // E655V01A uses an XTAL, not a TCXO.
+
+  if (g_lastRadioCode == RADIOLIB_ERR_NONE) {
+    // RadioLib initializes LR-FHSS with its historical test sync word.
+    // Override it explicitly for RP002 profiles (and explicitly restate it for
+    // the legacy profile) so the actual on-air value is part of this source.
+    uint8_t syncWord[sizeof(kSyncWord)];
+    memcpy(syncWord, kSyncWord, sizeof(kSyncWord));
+    g_lastRadioCode = radio.setSyncWord(syncWord, sizeof(syncWord));
+  }
 
   if (g_lastRadioCode != RADIOLIB_ERR_NONE) {
     g_enabled = false;

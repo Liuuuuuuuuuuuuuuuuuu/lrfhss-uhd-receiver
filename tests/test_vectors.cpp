@@ -111,6 +111,12 @@ int main() {
 
         const auto mask = lrfhss::payload_puncture_mask(834, 0);
         require(std::count(mask.begin(), mask.end(), true) == 334, "puncture sizing failed");
+        const auto mask_cr23 = lrfhss::payload_puncture_mask(834, 1);
+        require(std::count(mask_cr23.begin(), mask_cr23.end(), true) == 417,
+                "CR 2/3 puncture sizing failed");
+        const auto mask_cr13 = lrfhss::payload_puncture_mask(834, 3);
+        require(std::count(mask_cr13.begin(), mask_cr13.end(), true) == 834,
+                "CR 1/3 puncture sizing failed");
         const auto positions = lrfhss::payload_interleaver_positions(334);
         auto sorted = positions;
         std::sort(sorted.begin(), sorted.end());

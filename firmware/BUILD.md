@@ -20,6 +20,8 @@ bash scripts/build_autotx_firmware.sh random-150
 bash scripts/build_autotx_firmware.sh random-120
 bash scripts/build_autotx_firmware.sh random-90
 bash scripts/build_autotx_firmware.sh random-60
+bash scripts/build_autotx_firmware.sh rp002-cr13
+bash scripts/build_autotx_firmware.sh rp002-cr23
 ```
 
 The script writes board-specific binaries under `build/firmware-A` and
@@ -29,6 +31,12 @@ hop IDs and 300–900 ms random gaps. The `random-250`, `random-220`,
 `random-180`, `random-150`, `random-120`, `random-90` and `random-60` profiles are controlled packetizer-boundary
 sweeps. Build tags include `_dirty` when the source
 tree has uncommitted changes. The conducted mapping is:
+
+The two `rp002-*` images use sync `0x2C0F7995`, FCC-grid BW code 8
+(1523.4 kHz), per-transmission random hop IDs and 300–900 ms gaps.
+`rp002-cr13` pairs CR 1/3 with three Headers; `rp002-cr23` pairs CR 2/3
+with two Headers. At the bench center frequency of 923.2 MHz these are
+RP002 waveform tests, not an AS923 regional-compliance claim.
 
 - Board B `/dev/ttyACM0` -> path0 / 30 dB -> RF A/RX2, UHD channel 0
 - Board A `/dev/ttyACM1` -> path1 / 20+10 dB -> RF B/RX2, UHD channel 1
@@ -48,6 +56,8 @@ bash scripts/flash_autotx_firmware.sh B
 bash scripts/flash_autotx_firmware.sh B random
 bash scripts/flash_autotx_firmware.sh B random-250
 bash scripts/flash_autotx_firmware.sh B random-150
+bash scripts/flash_autotx_firmware.sh B rp002-cr13
+bash scripts/flash_autotx_firmware.sh B rp002-cr23
 ```
 
 Reattach the control board after flashing. The firmware starts transmitting

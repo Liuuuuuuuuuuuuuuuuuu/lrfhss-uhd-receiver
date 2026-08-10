@@ -47,8 +47,16 @@ case "$profile" in
     profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=60UL -DAUTOTX_GAP_MAX_MS=150UL'
     output_prefix='firmware-random-60'
     ;;
+  rp002-cr13)
+    profile_flags='-DAUTOTX_PHY_PROFILE=1 -DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=300UL -DAUTOTX_GAP_MAX_MS=900UL'
+    output_prefix='firmware-rp002-cr13'
+    ;;
+  rp002-cr23)
+    profile_flags='-DAUTOTX_PHY_PROFILE=2 -DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=300UL -DAUTOTX_GAP_MAX_MS=900UL'
+    output_prefix='firmware-rp002-cr23'
+    ;;
   *)
-    echo "usage: $0 [fixed|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60]" >&2
+    echo "usage: $0 [fixed|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60|rp002-cr13|rp002-cr23]" >&2
     exit 2
     ;;
 esac

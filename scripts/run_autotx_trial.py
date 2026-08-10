@@ -21,7 +21,9 @@ STATUS_RE = re.compile(
     r"(?: random_hop=(?P<random_hop>[01]) gap_min_ms=(?P<gap_min_ms>\d+) "
     r"gap_max_ms=(?P<gap_max_ms>\d+) last_hop=(?P<last_hop>\d+) "
     r"next_gap_ms=(?P<next_gap_ms>\d+)"
-    r"(?: last_config=(?P<last_config>-?\d+) last_tx=(?P<last_tx>-?\d+))?)?"
+    r"(?: last_config=(?P<last_config>-?\d+) last_tx=(?P<last_tx>-?\d+)"
+    r"(?: phy=(?P<phy>\S+) sync=(?P<sync>0x[0-9A-Fa-f]{8}) "
+    r"cr=(?P<cr>\d+) headers=(?P<headers>\d+) bw=(?P<bw>\d+))?)?)?"
 )
 
 
@@ -74,6 +76,14 @@ def read_status(connection: serial.Serial) -> dict[str, int | str | bool]:
                 "last_config_code": int(fields["last_config"]),
                 "last_transmit_code": int(fields["last_tx"]),
             })
+        if fields["phy"] is not None:
+            status.update({
+                "phy_profile": fields["phy"],
+                "sync_word": fields["sync"],
+                "coding_rate_code": int(fields["cr"]),
+                "header_count": int(fields["headers"]),
+                "bandwidth_code": int(fields["bw"]),
+            })
     return status
 
 
@@ -94,6 +104,7 @@ def main() -> int:
     duration.add_argument("--seconds", type=float)
     duration.add_argument("--packets", type=int)
     parser.add_argument("--gain", type=float, default=0.0)
+    parser.add_argument("--phy-profile", choices=("legacy", "rp002"), default="legacy")
     parser.add_argument("--lead", type=float, default=2.0)
     parser.add_argument("--tail", type=float, default=4.0)
     parser.add_argument("--packetizer-end-silence-ms", type=float, default=200.0)
@@ -143,6 +154,7 @@ def main() -> int:
             "--images", str(project / "uhd_images"),
             "--channel", str(args.channel), "--antenna", "RX2",
             "--freq", "923.2e6", "--rate", "2.5e6", "--gain", str(args.gain),
+            "--phy-profile", args.phy_profile,
             "--packetizer-end-silence", str(args.packetizer_end_silence_ms / 1000.0),
             "--jsonl", str(events_path),
             "--failure-dir", str(failure_dir),
@@ -271,6 +283,7 @@ def main() -> int:
         "frequency_hz": 923_200_000,
         "sample_rate": 2_500_000,
         "rx_gain_db": args.gain,
+        "receiver_phy_profile": args.phy_profile,
         "receiver_source_commit": receiver_source_commit,
         "receiver_source_dirty": receiver_source_dirty,
         "receiver_binary_sha256": receiver_binary_sha256,
@@ -281,6 +294,11 @@ def main() -> int:
             "random_hop": before.get("random_hop"),
             "gap_min_ms": before.get("gap_min_ms"),
             "gap_max_ms": before.get("gap_max_ms"),
+            "phy_profile": before.get("phy_profile"),
+            "sync_word": before.get("sync_word"),
+            "coding_rate_code": before.get("coding_rate_code"),
+            "header_count": before.get("header_count"),
+            "bandwidth_code": before.get("bandwidth_code"),
         },
         "observed_profile": observed_profile,
         "requested_tx_window_sec": args.seconds,

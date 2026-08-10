@@ -17,7 +17,7 @@ LR1121 autonomous transmitter
 
 > **重要定位：本專案目前是 LR-FHSS 裸 PHY（bare-PHY）實驗鏈，不是完整 LoRaWAN end device 或 gateway。**
 >
-> LR1121 確實使用硬體內建的 LR-FHSS frame builder 產生 GMSK、跳頻、Header、FEC、whitening 與 PHY CRC；但我們刻意採用與原 MATLAB 樣本一致的非 LoRaWAN profile，再在 32-byte PHYPayload 中放入自訂的驗證資料。詳細差異見「與官方 LoRaWAN LR-FHSS 的差異」。
+> LR1121 確實使用硬體內建的 LR-FHSS frame builder 產生 GMSK、跳頻、Header、FEC、whitening 與 PHY CRC。repository 同時保留與原 MATLAB 樣本一致的 legacy profile，並新增 RP002 waveform profile（CR 1/3 + 3 Headers、CR 2/3 + 2 Headers）；32-byte 內容仍是自訂驗證資料而非 LoRaWAN MAC frame。詳細邊界見「與官方 LoRaWAN LR-FHSS 的差異」。
 
 ## 系統邊界：每一層實際負責什麼
 
@@ -60,7 +60,7 @@ flowchart LR
 | Board B | <code>/dev/ttyACM0</code> | path0 | 30 dB | RF A / RX2 | <code>--channel 0 --antenna RX2</code> |
 | Board A | <code>/dev/ttyACM1</code> | path1 | 20 + 10 dB | RF B / RX2 | <code>--channel 1 --antenna RX2</code> |
 
-Board B 已燒錄 autonomous random-profile firmware（每包隨機 hop ID、60–150 ms 隨機 gap）。Board A 可透過既有 bench serial protocol 做單次閉環；repository 同時可建立 A/B 兩份 fixed/random autonomous image，但不能只因 image 已產生就假設板上已燒錄該版本。
+Board B 用於 autonomous profile 測試，Board A 可透過既有 bench serial protocol 做單次閉環。repository 可建立 A/B 的 legacy、random-gap 與兩種 RP002 waveform images；實驗紀錄以板端 <code>STATUS</code> 回報的 profile、sync、CR、Header count、BW code 與 build tag 為準，不能只因 image 已產生就假設板上已燒錄該版本。
 
 ### 1.2 安全與法規
 
@@ -82,7 +82,15 @@ conducted 測試時，LR1121 與 B210 之間必須維持足夠衰減，避免直
 
 ### 2.1 我們設定給 LR1121 的 PHY 參數
 
-韌體呼叫 RadioLib 的 <code>beginLRFHSS(...)</code>，目前參數如下：
+韌體呼叫 RadioLib 的 <code>beginLRFHSS(...)</code>；三種主要 PHY profile 如下：
+
+| Profile | Sync word | CR | Headers | BW code / OCW | 用途 |
+|---|---|---:|---:|---|---|
+| <code>legacy</code> | <code>0x12AD101B</code> | 5/6 | 3 | 9 / 1574.2 kHz | MATLAB bit-exact 基準與既有長測 |
+| <code>rp002-cr13</code> | <code>0x2C0F7995</code> | 1/3 | 3 | 8 / 1523.4 kHz | RP002 高冗餘 waveform 測試 |
+| <code>rp002-cr23</code> | <code>0x2C0F7995</code> | 2/3 | 2 | 8 / 1523.4 kHz | RP002 較高 throughput waveform 測試 |
+
+共同參數如下：
 
 | 參數 | 目前值 | 來源與意義 |
 |---|---:|---|
@@ -92,16 +100,12 @@ conducted 測試時，LR1121 與 B210 之間必須維持足夠衰減，避免直
 | Gaussian shaping | BT = 1.0 | RadioLib / LR1121 LR-FHSS modulation setting |
 | Raw modulation bit rate | 約 488.28 bit/s | LR1121 LR-FHSS 固定 physical modulation rate |
 | Grid | FCC / wide grid | <code>narrowGrid=false</code>，間距 25.390625 kHz |
-| Occupied hopping BW code | 9 | 1574.2 kHz |
-| Payload coding rate | 5/6 | RadioLib code 0 |
-| Header replicas | 3 | RadioLib <code>setLrFhssConfig</code> 預設值 |
-| Hop sequence ID | fixed profile：0x13A；random profile：每包由 0–383 選擇 | BW code 9 / FCC grid 的 384 個有效 sequences；Header 仍是 9-bit 欄位 |
+| Hop sequence ID | fixed profile：0x13A；random/RP002 profiles：每包由 0–383 選擇 | BW code 8/9 的 FCC grid 都有 384 個有效 sequences；Header 仍是 9-bit 欄位 |
 | Frequency hopping | enabled | RadioLib 在 <code>LR_FHSS_BUILD_FRAME</code> 中啟用 |
-| Sync word | 0x12AD101B | RadioLib LR11x0 LR-FHSS 預設；與 MATLAB reference 一致 |
 | Device frequency offset | 0 | frame-builder 參數 |
 | Reference clock | XTAL | 此 E655V01A board 使用 XTAL，因此 <code>tcxoVoltage=0.0</code> |
 
-C++ decoder 使用 <code>488.28125 bit/s = 2.5 MS/s / 5120</code>，以便與原 MATLAB timing model 完全一致。RadioLib 常數以約 488.282 bit/s 表示；兩者相差約 1.8 ppm，conducted 實測不影響 32-byte packet decoding。
+C++ decoder 使用 <code>488.28125 bit/s = 2.5 MS/s / 5120</code>，以便與原 MATLAB timing model 完全一致；更換 CR 只改變 coded-bit 總數，不改變 raw modulation bit rate。RadioLib 常數以約 488.282 bit/s 表示；兩者相差約 1.8 ppm，conducted 實測不影響 32-byte packet decoding。
 
 ### 2.2 RadioLib 與 LR1121 底層替我們完成什麼
 
@@ -243,40 +247,41 @@ Payload 的 physical processing model是：
 
 LoRa Alliance RP002-1.0.5 定義 LR-FHSS 僅用於 uplink，標準 LoRaWAN profile 使用 488 Hz instantaneous bandwidth、102.4 ms payload fragment、233.472 ms PHY Header，並指定可互通的 sync、CR、Header repetition、regional bandwidth 與 hopping rules。
 
-本專案目前不宣稱 LoRaWAN compliance，差異如下：
+本專案不宣稱完整 LoRaWAN compliance。legacy 與新增 waveform profiles 的邊界如下：
 
-| 項目 | 本專案目前設定 | LoRaWAN RP002-1.0.5 profile | 為何目前這樣選 |
+| 項目 | Legacy profile | RP002 waveform profiles | 完整 LoRaWAN 還缺什麼 |
 |---|---|---|---|
-| PHY 類型 | LR1121 generic LR-FHSS frame | LoRaWAN LR-FHSS uplink | 先隔離並驗證純 PHY receiver |
-| Sync word | <code>0x12AD101B</code> | <code>0x2C0F7995</code> | 精確重現既有 MATLAB capture 與 RadioLib LR11x0 default |
-| Payload CR | 5/6 | 僅 1/3 或 2/3 | 重現 capture；提高 conducted 測試資料率並先驗證 decoder |
-| Header replicas | 3 | CR 1/3 用 3；CR 2/3 用 2 | RadioLib generic default；不是依 LoRaWAN CR 規則選擇 |
-| Hopping BW | 1574.2 kHz，code 9 | 137、336 或 1523 kHz | 重現 capture 的 BW code 9 |
-| Grid | 25.390625 kHz FCC-like | FCC-like 25.4 kHz；其他區域 3.9 kHz | 與 capture 及 hop generator 一致 |
-| Hop sequence | fixed baseline 為 <code>0x13A</code>；random regression 每包由有效 0–383 選擇 | 每次 transmission 隨機選擇並在 Header 宣告 | 先以 fixed 做 bit-exact bring-up，再以 random 驗證 decoder；此項行為已對齊但不代表整體 profile 合規 |
-| 32-byte 上層內容 | 自訂 LF/version/session/sequence/PRBS/CRC32C | LoRaWAN PHYPayload / MAC frame | 建立可觀測的 packet truth 與 corruption check |
-| LoRaWAN MAC | 無 | MHDR、FHDR、DevAddr、FCnt、FPort、MIC 等 | 現階段不讓 join、keys、network server 混入 PHY bring-up |
-| 安全性 | 無加密、無認證；CRC 只偵錯 | LoRaWAN network/application security | bench validation 不把 CRC 誤當 authentication |
-| Channel / duty rules | 固定 923.2 MHz；fixed 500 ms 或受控 random 60–900 ms gap profiles | 沒有通用固定新 uplink interval；依 MAC 流程、地區參數與法規 | conducted bench 的受控條件，不代表 OTA 合規 |
+| PHY 類型 | LR1121 generic LR-FHSS frame | LR1121 frame builder 的 RP002 參數組 | 仍需 regional channel/data-rate 與 MAC integration |
+| Sync word | <code>0x12AD101B</code> | <code>0x2C0F7995</code> | 已對齊 waveform |
+| Payload CR / Headers | 5/6 / 3 | 1/3 / 3，或 2/3 / 2 | 已對齊 waveform |
+| Hopping BW | code 9 / 1574.2 kHz | code 8 / 1523.4 kHz | 已對齊 1523 kHz OCW waveform |
+| Grid | 25.390625 kHz FCC-like | 25.390625 kHz FCC-like | 必須配合實際 region |
+| Hop sequence | fixed baseline 或每包隨機 0–383 | 每包隨機 0–383 並在 Header 宣告 | 已對齊每次 transmission 隨機選擇的行為 |
+| 32-byte 上層內容 | 自訂 LF/version/session/sequence/PRBS/CRC32C | 同左，方便得到可觀測 ground truth | 需替換或包入合法 LoRaWAN PHYPayload/MAC/MIC |
+| LoRaWAN MAC / security | 無 | 無 | 仍缺 MHDR、FHDR、FCnt、MIC、keys、join 與 network-server 流程 |
+| Channel / duty rules | 固定 923.2 MHz；受控 random gaps | 同左，僅限 conducted waveform 測試 | 需選 RP002 實際定義 LR-FHSS 的 region 並符合所在地法規 |
 
 因此更精確的描述是：
 
 - **相同之處**：使用 LR1121 硬體提供的 LR-FHSS frame builder、GMSK、frequency hopping、redundant Headers、convolutional FEC、interleaving、whitening 與 PHY CRC。
-- **不同之處**：目前選用 generic / test profile，而不是 LoRaWAN 規定的 interoperable parameter set；32 bytes 也不是 LoRaWAN MAC frame。
+- **新增進展**：<code>rp002-cr13</code> 與 <code>rp002-cr23</code> 已把 sync、CR、Header repetition、OCW 與 per-transmission random hop 對齊 RP002 waveform。
+- **仍不同之處**：32 bytes 不是 LoRaWAN MAC frame；923.2 MHz bench center 也不是已宣告的 LR-FHSS regional data rate/channel plan。
 - **目前可以驗證的事**：SDR 是否能從 raw IQ 還原此 LR1121 waveform、找出每一 hop、解出 32 bytes，並量測 packet-level correctness。
 - **目前不能宣稱的事**：不能直接送進標準 LoRaWAN gateway/network server，不能宣稱 LoRaWAN certification、regional compliance、加密或網路互通。
 
-選擇這個 profile 的主要原因不是要另創 PHY，而是既有 MATLAB ground truth 就是 <code>0x12AD101B / CR 5/6 / BW code 9 / hop 0x13A</code>。先讓 C++ 與 MATLAB 在同一 waveform 上 bit-exact 對齊，再替換成 LoRaWAN profile，可以把「decoder 錯誤」與「profile 改變」分成兩個可控制變因。
+選擇 legacy profile 的主要原因不是要另創 PHY，而是既有 MATLAB ground truth 就是 <code>0x12AD101B / CR 5/6 / BW code 9 / hop 0x13A</code>。先讓 C++ 與 MATLAB 在同一 waveform 上 bit-exact 對齊，再一次只替換 sync、CR/Header 與 BW，可以把「decoder 錯誤」與「profile 改變」分成可控制變因。2026-08-10 的兩條 20-packet conducted smoke tests 已證實兩種 RP002 waveform 都能完成 32-byte realtime 閉環。
 
-要遷移成官方 LoRaWAN LR-FHSS，至少需要：
+RP002-1.0.5 的 AS923 data-rate table 將 DR8–DR11 列為 RFU，沒有定義 AS923 LR-FHSS data rate。因此本專案在 923.2 MHz 同軸路徑上的 <code>rp002-*</code> 結果應稱為「RP002 waveform-conformant conducted test」，不能稱為「AS923 LoRaWAN LR-FHSS compliance」。要做完整 regional profile，必須改到 RP002 明確配置 LR-FHSS 的 region/channel plan，並重新審查頻率、功率、duty-cycle 與 OTA 法規。
 
-1. transmitter 改用 <code>0x2C0F7995</code>。
-2. 使用 CR 1/3 或 2/3，並配對 3 或 2 個 Header replicas。
-3. 改成 RP002 允許的 hopping bandwidth / data rate / regional channel plan。
-4. 每次 transmission 隨機選 hop sequence。
-5. C++ decoder 參數化 sync、CR、BW 與 Header count，不再只以目前 capture profile 為預設。
-6. 在 32-byte 測試資料外加入或替換為合法 LoRaWAN PHYPayload/MAC/ MIC 與 security context。
-7. 使用相容 LR-FHSS gateway 或在 SDR 端實作對應 gateway/network-server ingress。
+遷移清單目前進度：
+
+1. **已完成（waveform）**：transmitter 使用 <code>0x2C0F7995</code>。
+2. **已完成（waveform）**：CR 1/3 配 3 Headers、CR 2/3 配 2 Headers。
+3. **部分完成**：1523.4 kHz OCW 已完成；regional channel/data-rate plan 尚未完成。
+4. **已完成（bench）**：每次 transmission 隨機選有效 hop sequence。
+5. **已完成**：C++ receiver 用 <code>--phy-profile legacy|rp002</code> 選 sync；CR、BW 與 Header count 由解出的 Header 驅動。
+6. **未完成**：合法 LoRaWAN PHYPayload/MAC/MIC 與 security context。
+7. **未完成**：相容 gateway/network-server ingress 與互通測試。
 
 ## 4. 接收端實作：從 RF 到 32 bytes
 
@@ -294,6 +299,15 @@ LoRa Alliance RP002-1.0.5 定義 LR-FHSS 僅用於 uplink，標準 LoRaWAN profi
 - <code>num_recv_frames=512</code> 增加 WSL2 USB receive buffering；256-frame 歷史基準仍保留在 validation 紀錄。
 
 B210 在 FPGA / driver 中完成 RF downconversion、ADC、數位下變頻與 sc16 streaming；UHD 再把 sc16 轉成 C++ <code>std::complex&lt;float&gt;</code>。本專案不從 USB packet 邊界推測 LR-FHSS packet boundary，因為 USB/UHD buffer 邊界與 RF packet 沒有語意關係。
+
+RP002 定義的是空中 waveform，不規定 SDR ADC/sample rate；接收取樣率是實作者的選擇。本專案保留 2.5 MS/s，因為它同時滿足：
+
+- B210 實測自動選定 40 MHz master clock，<code>40 MHz / 2.5 MHz = 16</code>，是精確硬體 decimation。
+- <code>2.5 MHz / 488.28125 Hz = 5120</code> raw samples/bit。
+- decoder 再整數 decimate 320 倍到 7812.5 S/s，得到精確 16 samples/bit。
+- 2.5 MHz complex bandwidth 可涵蓋 1523.4 kHz OCW，conducted 測試仍保有頻帶邊緣餘量。
+
+因此更換 CR 1/3 或 2/3 不需要更換 sample rate。若未來為大 Doppler、類比濾波 transition band 或多使用者監看需要更多頻帶餘量，可評估同樣整除 40 MHz 且保持整數 samples/bit 的 4 或 5 MS/s；代價是 USB、RAM 與 FFT/decoder 負載增加，必須另外做 transport 與 packetizer qualification。
 
 receiver 分成 producer 與 decoder worker：
 
@@ -673,6 +687,7 @@ trial manifest v2 會在啟動前固定記錄 receiver Git commit、工作目錄
 - A3 10,000 包 qualification：10,000 TX、10,000 decode jobs、9,998 primary valid、2 payload-CRC rejects，as-run PER 0.02%；TX/UHD/queue/application errors 全為 0，384 個合法 hop IDs 全部被覆蓋。兩份 reject IQ 均保留，定位為單一 payload fragment 的局部 timing 誤選；有界 CRC-aided list decoder 離線精確恢復 2/2。原始線上結果仍報告為 9,998/10,000，不以離線結果回填；完整 hashes、byte 差異與方法限制在 <code>validation/board-b-a3-qualification-10000.json</code>。
 - 修正後 A3 live regression：1,000 TX / 1,000 unique valid，所有 system/application error 為 0；其中 sequence 13798 在線上實際啟用 CRC-aided timing recovery（fragment 3，+8 → 0），之後通過 PHY CRC、hop check 與獨立 CRC32C/PRBS。0/1,000 的 exact one-sided 95% upper bound 為 0.2991%，因此記為「未觀測到 loss」，不宣稱真實 PER 等於 0。
 - manifest v2 provenance smoke：一輪 100/100 正確標出刻意存在的 dirty tree，修正 ignore 規則後另一輪 20/20 正確標為 clean，兩者都記錄 commit、binary SHA、firmware build、完整 command 與 list size；它們只驗證證據管線，不併入主要 PER。
+- RP002 waveform smoke（2026-08-10）：CR 2/3 + 2 Headers 與 CR 1/3 + 3 Headers 各完成 20 TX / 20 unique realtime decode；兩輪均為 0 PHY reject、0 application error、0 UHD overflow/timeout、0 queue drop、0 CRC-aided recovery，並驗證 <code>0x2C0F7995</code>、BW code 8、Ngrid 60 與 per-packet random hop。紀錄於 <code>validation/board-b-rp002-waveform-smoke.json</code>；這是 923.2 MHz conducted waveform test，不是 AS923 regional compliance。
 
 Unit tests 覆蓋：
 
@@ -681,7 +696,7 @@ Unit tests 覆蓋：
 - autonomous payload round-trip 與 corruption rejection。
 - non-aligned chunk boundaries 的 spectral burst assembly。
 - Header CRC-8 vector。
-- CR 5/6 puncture sizing。
+- CR 5/6、2/3、1/3 puncture sizing。
 - payload interleaver permutation。
 
 ## 8. Repository 導覽

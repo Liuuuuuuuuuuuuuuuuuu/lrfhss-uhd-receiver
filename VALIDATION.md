@@ -415,3 +415,33 @@ bytecode was ignored and committed, a 20-packet run passed 20/20 and recorded
 commit `ee5f3de` with `receiver_source_dirty=false`; all system counters were
 zero in both runs. Their manifest hashes are in the curated JSON. These are
 evidence-pipeline smoke checks and are not pooled into the reported PER sample.
+
+## RP002 waveform profiles: first realtime closed loops
+
+On 2026-08-10 Board B was rebuilt with two independently selectable PHY
+profiles while preserving the legacy MATLAB-compatible profile. Both used the
+LoRaWAN LR-FHSS sync word `0x2C0F7995`, FCC-grid BW code 8 (1523.4 kHz), a
+fresh pseudorandom hop ID for every transmission, 32-byte LF v2 truth payloads,
+and 300–900 ms pseudorandom gaps. The B210 remained on path0 / 30 dB / RF A
+RX2 at 923.2 MHz, 0 dB gain and 2.5 MS/s.
+
+The CR 2/3 + two-Header run passed 20/20. Every decoded packet contained nine
+payload fragments (417 coded bits) and 11 total hops. The CR 1/3 + three-Header
+run also passed 20/20; each packet contained 18 payload fragments (834 coded
+bits) and 21 total hops. Across both runs there were zero PHY rejects,
+application failures, TX errors, UHD overflows/timeouts, queue drops,
+payload/Header hop mismatches or CRC-aided timing recoveries. Maximum
+hop-sequence residuals were 76.3 Hz and 91.6 Hz respectively.
+
+UHD reported that the B210 selected a 40 MHz master clock and locked the
+requested 2.5 MS/s exactly. This gives an integer hardware ratio of 16, exactly
+5120 input samples per 488.28125-bit/s modulation bit, and the decoder's
+existing integer decimation of 320 to 16 samples/bit. CR therefore changes
+packet length and FEC redundancy, not the required sample rate.
+
+The precise claim is deliberately limited. RP002-1.0.5 does not define an
+LR-FHSS data rate in its AS923 table (DR8–DR11 are RFU), and the project payload
+is not a LoRaWAN MAC frame. These are successful RP002 waveform-conformant
+conducted tests at the established 923.2 MHz bench frequency, not AS923
+regional or end-to-end LoRaWAN compliance. Curated parameters, hashes and
+artifact paths are in `validation/board-b-rp002-waveform-smoke.json`.
