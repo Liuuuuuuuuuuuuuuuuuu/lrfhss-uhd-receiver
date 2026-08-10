@@ -117,6 +117,9 @@ struct Payload {
     int recovered_fragment = 0;
     int primary_timing_adjust_samples = 0;
     int recovered_timing_adjust_samples = 0;
+    std::uint16_t primary_crc_received = 0;
+    std::uint16_t primary_crc_calculated = 0;
+    bool primary_tail_zero_pass = false;
     int base_input_bits = 0;
     int base_encoded_bits = 0;
     int punctured_bits = 0;

@@ -54,6 +54,7 @@ struct Options {
     double packetizer_end_silence_sec = 0.20;
     double run_seconds = 0.0;
     int repeat = 1;
+    int payload_timing_list_size = 3;
     std::size_t channel = 0;
     std::size_t queue_depth = 3;
 };
@@ -66,6 +67,7 @@ void usage(const char* executable) {
         << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
         << "          [--run-seconds 60] [--jsonl events.jsonl]\n"
         << "          [--packetizer-end-silence 0.20]\n"
+        << "          [--payload-timing-list-size 3]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
         << "Continuous mode packetizes RF bursts by default; --fixed-windows keeps the legacy slicer.\n";
@@ -102,6 +104,9 @@ Options parse(int argc, char** argv) {
         }
         else if (arg == "--run-seconds") options.run_seconds = std::stod(value(i));
         else if (arg == "--repeat") options.repeat = std::stoi(value(i));
+        else if (arg == "--payload-timing-list-size") {
+            options.payload_timing_list_size = std::stoi(value(i));
+        }
         else if (arg == "--queue-depth") options.queue_depth = std::stoul(value(i));
         else if (arg == "--help" || arg == "-h") { usage(argv[0]); std::exit(0); }
         else throw std::runtime_error("unknown option: " + arg);
@@ -114,6 +119,9 @@ Options parse(int argc, char** argv) {
         throw std::runtime_error("stream window/step must satisfy 0 < step <= window");
     }
     if (options.queue_depth == 0) throw std::runtime_error("--queue-depth must be positive");
+    if (options.payload_timing_list_size <= 0) {
+        throw std::runtime_error("--payload-timing-list-size must be positive");
+    }
     if (options.packetizer_end_silence_sec <= 0.0) {
         throw std::runtime_error("--packetizer-end-silence must be positive");
     }
@@ -146,7 +154,11 @@ void print_result(const lrfhss::DecodeResult& result) {
     if (payload.crc_aided_timing_recovery) {
         std::cout << ", fragment " << payload.recovered_fragment
                   << ", delta " << payload.primary_timing_adjust_samples
-                  << " -> " << payload.recovered_timing_adjust_samples;
+                  << " -> " << payload.recovered_timing_adjust_samples
+                  << ", primary CRC RX=0x" << std::hex << std::uppercase
+                  << std::setw(4) << std::setfill('0') << payload.primary_crc_received
+                  << " calc=0x" << std::setw(4) << payload.primary_crc_calculated
+                  << std::dec;
     }
     std::cout << ")\n"
               << "Hop sequence       : " << (result.hop_sequence.pass ? "PASS" : "FAIL")
@@ -220,6 +232,9 @@ class StreamVerifier {
                 return;
             }
             ++phy_valid_;
+            if (decoded.payload.crc_aided_timing_recovery) {
+                ++crc_aided_recoveries_;
+            }
             const auto app = lrfhss::parse_autotx_payload(decoded.payload.bytes);
             if (!app.valid) {
                 ++application_failures_;
@@ -256,12 +271,12 @@ class StreamVerifier {
                 std::cout << " gap_after_ms=" << app.gap_after_ms;
             }
             if (decoded.payload.crc_aided_timing_recovery) {
-                ++crc_aided_recoveries_;
                 std::cout << " timing_recovery=crc_aided"
                           << " timing_candidates=" << decoded.payload.timing_candidates_tried
                           << " recovered_fragment=" << decoded.payload.recovered_fragment
                           << " timing_delta=" << decoded.payload.primary_timing_adjust_samples
                           << "->" << decoded.payload.recovered_timing_adjust_samples;
+                write_failure(item, "timing-recovered");
             }
             std::cout << " sample_time=" << std::fixed << std::setprecision(3) << sample_time << "s"
                       << " hop_residual=" << std::setprecision(1)
@@ -291,7 +306,13 @@ class StreamVerifier {
                           << ",\"primary_timing_adjust_samples\":"
                           << decoded.payload.primary_timing_adjust_samples
                           << ",\"recovered_timing_adjust_samples\":"
-                          << decoded.payload.recovered_timing_adjust_samples;
+                          << decoded.payload.recovered_timing_adjust_samples
+                          << ",\"primary_crc_received\":"
+                          << decoded.payload.primary_crc_received
+                          << ",\"primary_crc_calculated\":"
+                          << decoded.payload.primary_crc_calculated
+                          << ",\"primary_tail_zero_pass\":"
+                          << (decoded.payload.primary_tail_zero_pass ? "true" : "false");
                 }
                 json_
                       << ",\"hop_residual_hz\":" << decoded.hop_sequence.max_abs_residual_hz
@@ -331,6 +352,7 @@ class StreamVerifier {
                   << "decode attempts/failures : " << decode_attempts_ << " / " << decode_failures_ << '\n'
                   << "PHY valid                : " << phy_valid_ << '\n'
                   << "PHY rejected             : " << phy_failures_ << '\n'
+                  << "payload timing list size : " << options_.payload_timing_list_size << '\n'
                   << "CRC-aided timing recovery: " << crc_aided_recoveries_ << '\n'
                   << "application valid unique : " << unique_packets_ << '\n'
                   << "duplicates               : " << duplicates_ << '\n'
@@ -348,6 +370,8 @@ class StreamVerifier {
                   << ",\"decode_failures\":" << decode_failures_
                   << ",\"phy_valid\":" << phy_valid_
                   << ",\"phy_rejected\":" << phy_failures_
+                  << ",\"payload_timing_list_size\":"
+                  << options_.payload_timing_list_size
                   << ",\"crc_aided_timing_recoveries\":" << crc_aided_recoveries_
                   << ",\"unique_packets\":" << unique_packets_
                   << ",\"duplicates\":" << duplicates_
@@ -550,6 +574,7 @@ int main(int argc, char** argv) {
         lrfhss::Config config;
         config.sample_rate = options.rate;
         config.center_frequency = options.frequency;
+        config.payload_timing_list_size = options.payload_timing_list_size;
 
         if (options.stream) {
 #ifdef LRFHSS_HAVE_UHD

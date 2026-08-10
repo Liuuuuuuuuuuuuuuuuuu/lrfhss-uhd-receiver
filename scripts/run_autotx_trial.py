@@ -2,6 +2,7 @@
 """Run a bounded autonomous-TX conducted trial with exact board-side truth."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ import serial
 
 
 STATUS_RE = re.compile(
-    r"AUTOTX board=(?P<board>.).*enabled=(?P<enabled>[01]) "
+    r"AUTOTX board=(?P<board>.) build=(?P<build>\S+) enabled=(?P<enabled>[01]) "
     r"session=0x(?P<session>[0-9A-Fa-f]+) next_seq=(?P<next_seq>\d+) "
     r"tx_ok=(?P<tx_ok>\d+) tx_errors=(?P<tx_errors>\d+) last_radio=(?P<last_radio>-?\d+)"
     r"(?: random_hop=(?P<random_hop>[01]) gap_min_ms=(?P<gap_min_ms>\d+) "
@@ -51,6 +52,7 @@ def read_status(connection: serial.Serial) -> dict[str, int | str | bool]:
     fields = match.groupdict()
     status = {
         "board": fields["board"],
+        "firmware_build": fields["build"],
         "enabled": fields["enabled"] == "1",
         "session_id": int(fields["session"], 16),
         "next_sequence": int(fields["next_seq"]),
@@ -73,6 +75,14 @@ def read_status(connection: serial.Serial) -> dict[str, int | str | bool]:
                 "last_transmit_code": int(fields["last_tx"]),
             })
     return status
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main() -> int:
@@ -103,6 +113,14 @@ def main() -> int:
         parser.error("--num-recv-frames must be positive")
 
     project = Path(__file__).resolve().parents[1]
+    receiver_binary = project / "build/lrfhss_rx"
+    receiver_source_commit = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=project, text=True
+    ).strip()
+    receiver_source_dirty = bool(subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=project, text=True
+    ).strip())
+    receiver_binary_sha256 = sha256_file(receiver_binary)
     output_dir = project / args.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -119,7 +137,7 @@ def main() -> int:
             raise RuntimeError(f"{args.port} is board {before['board']}, expected {args.board}")
 
         command = [
-            str(project / "build/lrfhss_rx"),
+            str(receiver_binary),
             "--uhd", "--stream", "--expect-autotx",
             "--device", f"type=b200,serial=8000304,num_recv_frames={args.num_recv_frames}",
             "--images", str(project / "uhd_images"),
@@ -245,7 +263,7 @@ def main() -> int:
         ),
     }
     manifest = {
-        "schema": "lrfhss-autotx-trial-v1",
+        "schema": "lrfhss-autotx-trial-v2",
         "board": args.board,
         "port": args.port,
         "usrp_serial": "8000304",
@@ -253,6 +271,10 @@ def main() -> int:
         "frequency_hz": 923_200_000,
         "sample_rate": 2_500_000,
         "rx_gain_db": args.gain,
+        "receiver_source_commit": receiver_source_commit,
+        "receiver_source_dirty": receiver_source_dirty,
+        "receiver_binary_sha256": receiver_binary_sha256,
+        "receiver_command": command,
         "uhd_num_recv_frames": args.num_recv_frames,
         "packetizer_end_silence_ms": args.packetizer_end_silence_ms,
         "transmitter_profile": {

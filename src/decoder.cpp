@@ -814,6 +814,9 @@ Payload decode_payload(const std::vector<Sample>& iq, const std::vector<Hop>& ho
     if (recovered) {
         recovered->crc_aided_timing_recovery = true;
         recovered->timing_candidates_tried = tried;
+        recovered->primary_crc_received = primary.crc_received;
+        recovered->primary_crc_calculated = primary.crc_calculated;
+        recovered->primary_tail_zero_pass = primary.tail_zero_pass;
         for (std::size_t k = 0; k < recovered->fragments.size(); ++k) {
             if (recovered->fragments[k].timing_adjust_samples !=
                 primary.fragments[k].timing_adjust_samples) {
