@@ -164,13 +164,27 @@ The C++ candidate diagnostic path separately caps the opened input stream at
 processing or output creation, and publishes JSONL by atomic replacement.
 
 ```bash
-python3 scripts/adversarial_mixture.py isolated-a.cf32 isolated-b.cf32 \
-  --receiver ./build/lrfhss_rx \
-  --output matrix.json --source-provenance real-lr1121 \
-  --rate 2.5e6 --duration-sec 2.0 \
-  --source-a-start-sec 0 --source-b-start-sec 0 \
-  --source-a-cfo-hz -2258.30 --source-b-cfo-hz 381.47
+mkdir -p matrix-shards
+for separation in 3000 2500 2000 1500 1000 750 500 250 0; do
+  for near_far in 0 3 6 10 15; do
+    for overlap in no partial full; do
+      python3 scripts/adversarial_mixture.py isolated-a.cf32 isolated-b.cf32 \
+        --receiver ./build/lrfhss_rx \
+        --output "matrix-shards/${separation}Hz-${near_far}dB-${overlap}.json" \
+        --source-provenance real-lr1121 --rate 2.5e6 --duration-sec 2.0 \
+        --source-a-start-sec 0 --source-b-start-sec 0 \
+        --source-a-cfo-hz -2258.30 --source-b-cfo-hz 381.47 \
+        --cfo-separations-hz "$separation" --near-far-db "$near_far" \
+        --overlaps "$overlap"
+    done
+  done
+done
 ```
+
+At 2.5 MS/s and two seconds, each command is one bounded coordinate shard; the 135
+JSON files together are the complete 9 x 5 x 3 matrix. The unpartitioned default axes
+are intended for shorter qualification fixtures and are rejected when their aggregate
+work exceeds the same run budget.
 
 Every case declares its transforms, candidate/miss/false/collision counts, and the
 single-max comparison. Header recovery, association error, payload recovery, and FEC
