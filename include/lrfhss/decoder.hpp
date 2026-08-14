@@ -170,6 +170,7 @@ inline constexpr std::size_t kMaximumSpectralCandidateNfft = 1'048'576;
 inline constexpr std::size_t kMaximumSpectralCandidateInputSamples = 10'000'000;
 inline constexpr std::size_t kMaximumSpectralCandidateFrames = 4096;
 inline constexpr std::size_t kMaximumSpectralCandidates = 200'000;
+inline constexpr std::size_t kMaximumSpectralCandidateFftPoints = 67'108'864;
 
 std::vector<Sample> read_cf32_le(
     const std::string& path,

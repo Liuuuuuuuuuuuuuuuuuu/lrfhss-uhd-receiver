@@ -54,4 +54,14 @@ if(LRFHSS_BUILD_TESTS)
         lrfhss_adversarial_mixture
         PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
+    add_test(
+        NAME lrfhss_evidence_integrity
+        COMMAND ${CMAKE_COMMAND} -E env
+            "LRFHSS_RX=$<TARGET_FILE:lrfhss_rx>"
+            ${Python3_EXECUTABLE} -m unittest tests/test_evidence_integrity.py
+    )
+    set_tests_properties(
+        lrfhss_evidence_integrity
+        PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
 endif()

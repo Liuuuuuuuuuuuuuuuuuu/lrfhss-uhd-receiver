@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <csignal>
 #include <cstdlib>
 #include <deque>
@@ -24,9 +25,11 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -227,8 +230,7 @@ void write_candidates(const std::string& path,
     if (!std::all_of(candidates.begin(), candidates.end(), finite_candidate)) {
         throw std::runtime_error("candidate JSONL contains non-finite values");
     }
-    std::ofstream output(path, std::ios::out | std::ios::trunc);
-    if (!output) throw std::runtime_error("cannot open candidate JSONL output: " + path);
+    std::ostringstream output;
     const auto check_output = [&output] {
         const auto position = output.tellp();
         if (!output || position < 0 || position > kMaximumCandidateJsonlBytes) {
@@ -261,6 +263,40 @@ void write_candidates(const std::string& path,
                << ",\"power\":" << candidate.power
                << ",\"noise_power\":" << candidate.noise_power << "}\n";
         check_output();
+    }
+    const auto contents = output.str();
+    const auto final_path = std::filesystem::path(path);
+    auto temporary_template = (
+        final_path.parent_path() / ("." + final_path.filename().string() + ".tmp.XXXXXX")
+    ).string();
+    std::vector<char> temporary_buffer(temporary_template.begin(), temporary_template.end());
+    temporary_buffer.push_back('\0');
+    const int descriptor = ::mkstemp(temporary_buffer.data());
+    if (descriptor < 0) {
+        throw std::runtime_error("cannot open candidate JSONL output: " + path);
+    }
+    const auto temporary = std::filesystem::path(temporary_buffer.data());
+    std::FILE* destination = ::fdopen(descriptor, "wb");
+    if (!destination) {
+        ::close(descriptor);
+        std::filesystem::remove(temporary);
+        throw std::runtime_error("cannot open candidate JSONL output: " + path);
+    }
+    const bool write_failed = std::fwrite(contents.data(), 1, contents.size(), destination) !=
+                                  contents.size() ||
+                              std::fflush(destination) != 0 ||
+                              ::fsync(::fileno(destination)) != 0;
+    const bool close_failed = std::fclose(destination) != 0;
+    if (write_failed || close_failed) {
+        std::filesystem::remove(temporary);
+        throw std::runtime_error("failed while writing candidate JSONL output: " + path);
+    }
+    std::error_code rename_error;
+    std::filesystem::rename(temporary, final_path, rename_error);
+    if (rename_error) {
+        std::filesystem::remove(temporary);
+        throw std::runtime_error(
+            "cannot replace candidate JSONL output: " + path + ": " + rename_error.message());
     }
     std::cout << "candidate pool: " << candidates.size() << " unresolved peaks -> " << path
               << '\n';

@@ -6,7 +6,9 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -26,6 +28,7 @@ MAXIMUM_SOURCE_SAMPLES: Final = 10_000_000
 MAXIMUM_RETAINED_IQ_BYTES: Final = 16 * 1024**3
 MAXIMUM_FRAMES: Final = 4096
 MAXIMUM_CANDIDATES: Final = 200_000
+MAXIMUM_FFT_POINTS: Final = 67_108_864
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,25 +151,38 @@ def sha256_file(path: Path) -> str:
 
 
 def read_slice(path: Path, start_sec: float, duration_sec: float,
-               sample_rate: float) -> NDArray[np.complex64]:
-    if path.stat().st_size % np.dtype("<c8").itemsize:
-        raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
-            f"{path} is not interleaved little-endian complex float32 IQ"
+               sample_rate: float) -> tuple[NDArray[np.complex64], str]:
+    with path.open("rb") as source:
+        opened = os.fstat(source.fileno())
+        if opened.st_size % np.dtype("<c8").itemsize:
+            raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
+                f"{path} is not interleaved little-endian complex float32 IQ"
+            )
+        total = opened.st_size // np.dtype("<c8").itemsize
+        start = round(start_sec * sample_rate)
+        count = round(duration_sec * sample_rate)
+        if start < 0 or count <= 0 or start + count > total:
+            raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
+                f"requested slice is outside {path}"
+            )
+        digest = hashlib.sha256()
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+        source.seek(start * np.dtype("<c8").itemsize)
+        raw = source.read(count * np.dtype("<c8").itemsize)
+        closed = os.fstat(source.fileno())
+    if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns,
+        opened.st_ctime_ns) != (closed.st_dev, closed.st_ino, closed.st_size,
+                               closed.st_mtime_ns, closed.st_ctime_ns):
+        raise ValueError(  # noqa: GENERIC_ERR_OK - concurrent mutation invalidates evidence.
+            f"{path} changed while it was being read"
         )
-    total = path.stat().st_size // np.dtype("<c8").itemsize
-    start = round(start_sec * sample_rate)
-    count = round(duration_sec * sample_rate)
-    if start < 0 or count <= 0 or start + count > total:
-        raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
-            f"requested slice is outside {path}"
-        )
-    source = np.memmap(path, mode="r", dtype="<c8", shape=(total,))
-    samples = np.asarray(source[start : start + count], dtype=np.complex64).copy()
+    samples = np.frombuffer(raw, dtype="<c8").astype(np.complex64, copy=True)
     if not np.isfinite(samples).all():
         raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
             f"{path} contains non-finite IQ"
         )
-    return samples
+    return samples, digest.hexdigest()
 
 
 def frequency_shift(samples: NDArray[np.complex64], source_cfo_hz: float,
@@ -198,6 +214,8 @@ def extract_peaks(samples: NDArray[np.complex64], settings: DetectorSettings,
         raise ValueError("analysis exceeds 4096 frames")  # noqa: GENERIC_ERR_OK
     if frame_count * maximum_peaks > MAXIMUM_CANDIDATES:
         raise ValueError("analysis exceeds 200000 candidates")  # noqa: GENERIC_ERR_OK
+    if frame_count > MAXIMUM_FFT_POINTS // settings.nfft:
+        raise ValueError("analysis exceeds 67108864 FFT points")  # noqa: GENERIC_ERR_OK
     window = np.hanning(settings.nfft).astype(np.float64)
     frequencies = np.fft.fftfreq(settings.nfft, d=1.0 / settings.sample_rate_hz)
     peaks: list[Peak] = []
@@ -378,6 +396,9 @@ def main() -> int:
     if (maximum_mixture_samples >= args.nfft and
             frame_count * args.maximum_peaks_per_frame > MAXIMUM_CANDIDATES):
         parser.error(f"analysis exceeds {MAXIMUM_CANDIDATES} candidates")
+    if (maximum_mixture_samples >= args.nfft and
+            frame_count > MAXIMUM_FFT_POINTS // args.nfft):
+        parser.error(f"analysis exceeds {MAXIMUM_FFT_POINTS} FFT points")
     if not args.receiver.is_file():
         parser.error(f"receiver executable does not exist: {args.receiver}")
     if args.retain_iq_dir:
@@ -389,8 +410,12 @@ def main() -> int:
         if retained_samples * np.dtype("<c8").itemsize > MAXIMUM_RETAINED_IQ_BYTES:
             parser.error("retained IQ matrix would exceed 16 GiB")
 
-    source_a = read_slice(args.source_a, args.source_a_start_sec, args.duration_sec, args.rate)
-    source_b = read_slice(args.source_b, args.source_b_start_sec, args.duration_sec, args.rate)
+    source_a, source_a_sha256 = read_slice(
+        args.source_a, args.source_a_start_sec, args.duration_sec, args.rate,
+    )
+    source_b, source_b_sha256 = read_slice(
+        args.source_b, args.source_b_start_sec, args.duration_sec, args.rate,
+    )
     settings = DetectorSettings(
         args.rate, args.nfft, args.hop, args.minimum_score_db,
         args.maximum_peaks_per_frame, args.minimum_peak_separation_hz,
@@ -401,7 +426,11 @@ def main() -> int:
 
     cases: list[CaseResult] = []
     with tempfile.TemporaryDirectory(prefix="lrfhss-adversarial-") as scratch_directory:
-        extractor = ReceiverExtractor(args.receiver, Path(scratch_directory), settings)
+        scratch = Path(scratch_directory)
+        receiver_snapshot = scratch / "lrfhss_rx.snapshot"
+        shutil.copy2(args.receiver, receiver_snapshot)
+        receiver_sha256 = sha256_file(receiver_snapshot)
+        extractor = ReceiverExtractor(receiver_snapshot, scratch, settings)
         for separation in args.cfo_separations_hz:
             target_a = -separation / 2.0
             target_b = separation / 2.0
@@ -453,10 +482,10 @@ def main() -> int:
         "schema": "lrfhss-adversarial-mixture-v1",
         "source_provenance": args.source_provenance,
         "sources": {
-            "a": {"path": str(args.source_a), "sha256": sha256_file(args.source_a),
+            "a": {"path": str(args.source_a), "sha256": source_a_sha256,
                   "declared_cfo_hz": args.source_a_cfo_hz,
                   "slice_start_sec": args.source_a_start_sec},
-            "b": {"path": str(args.source_b), "sha256": sha256_file(args.source_b),
+            "b": {"path": str(args.source_b), "sha256": source_b_sha256,
                   "declared_cfo_hz": args.source_b_cfo_hz,
                   "slice_start_sec": args.source_b_start_sec},
             "slice_duration_sec": args.duration_sec,
@@ -474,14 +503,25 @@ def main() -> int:
             **asdict(settings),
             "implementation": "lrfhss_rx",
             "receiver_path": str(args.receiver),
-            "receiver_sha256": sha256_file(args.receiver),
+            "receiver_sha256": receiver_sha256,
         },
         "cases": [asdict(case) for case in cases],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(
-        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8",
-    )
+    temporary_output: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=args.output.parent,
+            prefix=f".{args.output.name}.", suffix=".tmp", delete=False,
+        ) as destination:
+            temporary_output = Path(destination.name)
+            destination.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
+            destination.flush()
+            os.fsync(destination.fileno())
+        os.replace(temporary_output, args.output)
+    finally:
+        if temporary_output is not None:
+            temporary_output.unlink(missing_ok=True)
     print(f"wrote {len(cases)} adversarial cases to {args.output}")
     return 0
 

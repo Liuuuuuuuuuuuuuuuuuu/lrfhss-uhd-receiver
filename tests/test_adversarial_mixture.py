@@ -141,6 +141,15 @@ class AdversarialMixtureTest(unittest.TestCase):
                     ["--cfo-separations-hz", *("1" for _ in range(1001))],
                     "matrix exceeds",
                 ),
+                (
+                    [
+                        "--rate", "1048640", "--duration-sec", "1",
+                        "--nfft", "1048576", "--hop", "1",
+                        "--cfo-separations-hz", "0", "--near-far-db", "0",
+                        "--overlaps", "full",
+                    ],
+                    "analysis exceeds 67108864 FFT points",
+                ),
             )
             for extra, expected_error in cases:
                 result = subprocess.run(
@@ -191,52 +200,6 @@ class AdversarialMixtureTest(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("non-finite IQ", result.stderr)
-
-    def test_candidate_cli_rejects_nonfinite_iq_and_oversized_capture(self) -> None:
-        if not RECEIVER.is_file():
-            self.skipTest("lrfhss_rx is not built")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            output = root / "candidates.jsonl"
-            nonfinite = root / "nonfinite.cf32"
-            np.full(32768, complex(float("nan"), 0), dtype="<c8").tofile(nonfinite)
-            result = subprocess.run(
-                [str(RECEIVER), "--file", str(nonfinite), "--candidate-jsonl", str(output)],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("non-finite IQ", result.stderr)
-            self.assertFalse(output.exists())
-
-            oversized = root / "oversized.cf32"
-            with oversized.open("wb") as destination:
-                destination.truncate(10_000_001 * np.dtype("<c8").itemsize)
-            result = subprocess.run(
-                [str(RECEIVER), "--file", str(oversized), "--candidate-jsonl", str(output)],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("IQ file exceeds sample limit", result.stderr)
-            self.assertFalse(output.exists())
-
-            result = subprocess.run(
-                [
-                    str(RECEIVER), "--file", str(nonfinite),
-                    "--candidate-jsonl", str(output),
-                    "--candidate-nfft", "1048577",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("candidate FFT/step configuration is invalid", result.stderr)
-            self.assertFalse(output.exists())
-
 
 if __name__ == "__main__":
     unittest.main()

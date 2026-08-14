@@ -854,6 +854,7 @@ Unit tests 覆蓋：
 | <code>tests/test_blind_discovery.py</code> | grid folding 與多使用者 residual-mode discovery regression |
 | <code>tests/test_hop_collisions.py</code> | hop interval、nominal collision 與 CFO-separated modeled collision accounting |
 | <code>tests/test_adversarial_mixture.py</code> | 完整 matrix coordinates、single-max loss 與 same-carrier ambiguity regression |
+| <code>tests/test_evidence_integrity.py</code> | source/receiver provenance snapshot、hostile IQ 與 bounded FFT workload regression |
 | <code>RECEIVER_ASSUMPTION_AUDIT.md</code> | receiver priors、hidden assumption、application-truth leakage 與 claim boundaries |
 | <code>RESEARCH_DIRECTION.md</code> | 研究問題、非貢獻邊界、baselines、metrics 與投稿證據階層 |
 | <code>VALIDATION.md</code> | 實測紀錄與已知問題 |

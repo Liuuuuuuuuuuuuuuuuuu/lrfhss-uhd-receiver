@@ -1064,6 +1064,9 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
     if (frames > kMaximumSpectralCandidateFrames) {
         throw std::runtime_error("spectral candidate input exceeds frame limit");
     }
+    if (frames > kMaximumSpectralCandidateFftPoints / nfft) {
+        throw std::runtime_error("spectral candidate work exceeds limit");
+    }
 
     std::vector<float> input(2 * nfft), output(2 * nfft), power(nfft);
     auto plan = fftwf_plan_dft_1d(
