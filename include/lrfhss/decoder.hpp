@@ -152,9 +152,24 @@ struct DecodeResult {
     HopSequenceCheck hop_sequence;
 };
 
+struct SpectralCandidate {
+    std::size_t frame_index = 0;
+    std::size_t frame_start_sample = 0;
+    std::size_t frame_end_sample = 0;
+    double time_sec = 0;
+    double duration_sec = 0;
+    double frequency_offset_hz = 0;
+    double score_db = 0;
+    double power = 0;
+    double noise_power = 0;
+};
+
 std::vector<Sample> read_cf32_le(const std::string& path);
 void write_cf32_le(const std::string& path, const std::vector<Sample>& samples);
 DecodeResult decode(const std::vector<Sample>& iq, const Config& cfg = {});
+std::vector<SpectralCandidate> extract_spectral_candidates(
+    const std::vector<Sample>& iq, const Config& cfg,
+    std::size_t maximum_peaks_per_frame, double minimum_peak_separation_hz);
 
 std::uint8_t crc8(const std::vector<int>& data_bits_32);
 std::uint16_t crc16(const std::vector<std::uint8_t>& data);

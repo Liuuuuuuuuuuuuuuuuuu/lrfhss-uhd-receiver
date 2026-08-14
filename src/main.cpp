@@ -39,6 +39,7 @@ struct Options {
     std::string jsonl;
     std::string failure_dir;
     std::string save_first_valid;
+    std::string candidate_jsonl;
     bool uhd = false;
     bool stream = false;
     bool fixed_windows = false;
@@ -59,6 +60,8 @@ struct Options {
     double run_seconds = 0.0;
     int repeat = 1;
     int payload_timing_list_size = 3;
+    std::size_t maximum_peaks_per_frame = 4;
+    double minimum_peak_separation_hz = 150.0;
     std::size_t channel = 0;
     std::size_t queue_depth = 3;
 };
@@ -76,6 +79,9 @@ void usage(const char* executable) {
         << "          [--detector-score-db 35]\n"
         << "          [--phy-profile legacy|rp002]\n"
         << "          [--payload-timing-list-size 3]\n"
+        << "Candidate pool: " << executable
+        << " --file shared.cf32 --candidate-jsonl candidates.jsonl\n"
+        << "          [--maximum-peaks-per-frame 4] [--minimum-peak-separation-hz 150]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
         << "          [--save-first-valid baseline.cf32]\n\n"
@@ -95,6 +101,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--jsonl") options.jsonl = value(i);
         else if (arg == "--failure-dir") options.failure_dir = value(i);
         else if (arg == "--save-first-valid") options.save_first_valid = value(i);
+        else if (arg == "--candidate-jsonl") options.candidate_jsonl = value(i);
         else if (arg == "--uhd") options.uhd = true;
         else if (arg == "--stream") options.stream = true;
         else if (arg == "--fixed-windows") options.fixed_windows = true;
@@ -120,6 +127,12 @@ Options parse(int argc, char** argv) {
         else if (arg == "--payload-timing-list-size") {
             options.payload_timing_list_size = std::stoi(value(i));
         }
+        else if (arg == "--maximum-peaks-per-frame") {
+            options.maximum_peaks_per_frame = std::stoul(value(i));
+        }
+        else if (arg == "--minimum-peak-separation-hz") {
+            options.minimum_peak_separation_hz = std::stod(value(i));
+        }
         else if (arg == "--queue-depth") options.queue_depth = std::stoul(value(i));
         else if (arg == "--help" || arg == "-h") { usage(argv[0]); std::exit(0); }
         else throw std::runtime_error("unknown option: " + arg);
@@ -134,6 +147,12 @@ Options parse(int argc, char** argv) {
     if (options.payload_timing_list_size <= 0) {
         throw std::runtime_error("--payload-timing-list-size must be positive");
     }
+    if (options.maximum_peaks_per_frame == 0 || options.minimum_peak_separation_hz < 0) {
+        throw std::runtime_error("candidate peak limits are invalid");
+    }
+    if (!options.candidate_jsonl.empty() && (options.stream || options.file.empty())) {
+        throw std::runtime_error("--candidate-jsonl requires --file without --stream");
+    }
     if (options.packetizer_end_silence_sec <= 0.0) {
         throw std::runtime_error("--packetizer-end-silence must be positive");
     }
@@ -144,6 +163,41 @@ Options parse(int argc, char** argv) {
         throw std::runtime_error("--phy-profile must be legacy or rp002");
     }
     return options;
+}
+
+void write_candidates(const std::string& path,
+                      const std::vector<lrfhss::SpectralCandidate>& candidates,
+                      const lrfhss::Config& config, const Options& options,
+                      std::size_t sample_count) {
+    std::ofstream output(path, std::ios::out | std::ios::trunc);
+    if (!output) throw std::runtime_error("cannot open candidate JSONL output: " + path);
+    output << std::setprecision(15)
+           << "{\"type\":\"metadata\",\"schema\":\"lrfhss-shared-candidates-v1\""
+           << ",\"sample_rate_hz\":" << config.sample_rate
+           << ",\"sample_count\":" << sample_count
+           << ",\"detector_nfft\":" << config.detector_nfft
+           << ",\"detector_step\":" << config.detector_step
+           << ",\"detector_score_db\":" << config.detector_score_db
+           << ",\"maximum_peaks_per_frame\":" << options.maximum_peaks_per_frame
+           << ",\"minimum_peak_separation_hz\":"
+           << options.minimum_peak_separation_hz
+           << ",\"uses_global_silence\":false"
+           << ",\"uses_cfo_as_identity\":false"
+           << ",\"uses_application_truth\":false}\n";
+    for (const auto& candidate : candidates) {
+        output << "{\"type\":\"spectral_candidate\""
+               << ",\"frame_index\":" << candidate.frame_index
+               << ",\"frame_start_sample\":" << candidate.frame_start_sample
+               << ",\"frame_end_sample\":" << candidate.frame_end_sample
+               << ",\"time_sec\":" << candidate.time_sec
+               << ",\"duration_sec\":" << candidate.duration_sec
+               << ",\"frequency_offset_hz\":" << candidate.frequency_offset_hz
+               << ",\"score_db\":" << candidate.score_db
+               << ",\"power\":" << candidate.power
+               << ",\"noise_power\":" << candidate.noise_power << "}\n";
+    }
+    std::cout << "candidate pool: " << candidates.size() << " unresolved peaks -> " << path
+              << '\n';
 }
 
 void print_result(const lrfhss::DecodeResult& result) {
@@ -791,6 +845,14 @@ int main(int argc, char** argv) {
             }
             std::cerr << "processing " << samples.size() << " complex samples\n";
             if (!options.save.empty()) lrfhss::write_cf32_le(options.save, samples);
+            if (!options.candidate_jsonl.empty()) {
+                const auto candidates = lrfhss::extract_spectral_candidates(
+                    samples, config, options.maximum_peaks_per_frame,
+                    options.minimum_peak_separation_hz);
+                write_candidates(options.candidate_jsonl, candidates, config, options,
+                                 samples.size());
+                return 0;
+            }
             try {
                 const auto result = lrfhss::decode(samples, config);
                 print_result(result);
