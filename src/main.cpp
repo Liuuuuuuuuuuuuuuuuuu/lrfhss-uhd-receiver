@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <charconv>
+#include <cmath>
 #include <condition_variable>
 #include <csignal>
 #include <cstdlib>
@@ -32,6 +34,15 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 void signal_handler(int) { g_stop.store(true); }
+
+std::size_t parse_size(const std::string& value, const char* option) {
+    std::size_t parsed = 0;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+    if (error != std::errc{} || end != value.data() + value.size()) {
+        throw std::runtime_error(std::string(option) + " requires an unsigned integer");
+    }
+    return parsed;
+}
 
 struct Options {
     std::string file;
@@ -81,7 +92,8 @@ void usage(const char* executable) {
         << "          [--payload-timing-list-size 3]\n"
         << "Candidate pool: " << executable
         << " --file shared.cf32 --candidate-jsonl candidates.jsonl\n"
-        << "          [--maximum-peaks-per-frame 4] [--minimum-peak-separation-hz 150]\n"
+        << "          [--maximum-peaks-per-frame 4 (1..64)]"
+        << " [--minimum-peak-separation-hz 150]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
         << "          [--save-first-valid baseline.cf32]\n\n"
@@ -128,7 +140,7 @@ Options parse(int argc, char** argv) {
             options.payload_timing_list_size = std::stoi(value(i));
         }
         else if (arg == "--maximum-peaks-per-frame") {
-            options.maximum_peaks_per_frame = std::stoul(value(i));
+            options.maximum_peaks_per_frame = parse_size(value(i), "--maximum-peaks-per-frame");
         }
         else if (arg == "--minimum-peak-separation-hz") {
             options.minimum_peak_separation_hz = std::stod(value(i));
@@ -147,7 +159,14 @@ Options parse(int argc, char** argv) {
     if (options.payload_timing_list_size <= 0) {
         throw std::runtime_error("--payload-timing-list-size must be positive");
     }
-    if (options.maximum_peaks_per_frame == 0 || options.minimum_peak_separation_hz < 0) {
+    if (!std::isfinite(options.rate) || options.rate <= 0 ||
+        !std::isfinite(options.detector_score_db)) {
+        throw std::runtime_error("candidate detector rate/score must be finite and valid");
+    }
+    if (options.maximum_peaks_per_frame == 0 ||
+        options.maximum_peaks_per_frame > lrfhss::kMaximumSpectralPeaksPerFrame ||
+        !std::isfinite(options.minimum_peak_separation_hz) ||
+        options.minimum_peak_separation_hz < 0) {
         throw std::runtime_error("candidate peak limits are invalid");
     }
     if (!options.candidate_jsonl.empty() && (options.stream || options.file.empty())) {

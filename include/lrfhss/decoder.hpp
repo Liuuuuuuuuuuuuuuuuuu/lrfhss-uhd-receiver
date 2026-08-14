@@ -164,6 +164,8 @@ struct SpectralCandidate {
     double noise_power = 0;
 };
 
+inline constexpr std::size_t kMaximumSpectralPeaksPerFrame = 64;
+
 std::vector<Sample> read_cf32_le(const std::string& path);
 void write_cf32_le(const std::string& path, const std::vector<Sample>& samples);
 DecodeResult decode(const std::vector<Sample>& iq, const Config& cfg = {});

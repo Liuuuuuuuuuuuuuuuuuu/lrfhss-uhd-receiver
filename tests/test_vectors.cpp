@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -176,6 +177,24 @@ int main() {
             same_carrier, candidate_config, 4, 200.0);
         require(unresolved_collision.size() == 2,
                 "same-carrier energy must not be fabricated into two user candidates");
+        bool peak_limit_rejected = false;
+        try {
+            static_cast<void>(lrfhss::extract_spectral_candidates(
+                same_carrier, candidate_config,
+                lrfhss::kMaximumSpectralPeaksPerFrame + 1, 200.0));
+        } catch (const std::runtime_error&) {
+            peak_limit_rejected = true;
+        }
+        require(peak_limit_rejected, "unbounded spectral peak request was accepted");
+        bool nonfinite_limit_rejected = false;
+        try {
+            static_cast<void>(lrfhss::extract_spectral_candidates(
+                same_carrier, candidate_config, 4,
+                std::numeric_limits<double>::quiet_NaN()));
+        } catch (const std::runtime_error&) {
+            nonfinite_limit_rejected = true;
+        }
+        require(nonfinite_limit_rejected, "non-finite spectral limit was accepted");
 
         std::vector<int> header_data;
         append(header_data, 32, 8);  // payload length

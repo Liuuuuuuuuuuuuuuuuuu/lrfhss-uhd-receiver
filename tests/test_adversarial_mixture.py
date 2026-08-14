@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -35,7 +36,7 @@ class AdversarialMixtureTest(unittest.TestCase):
             source_b.tofile(path_b)
             subprocess.run(
                 [
-                    "python3", str(SCRIPT), str(path_a), str(path_b),
+                    sys.executable, str(SCRIPT), str(path_a), str(path_b),
                     "--output", str(output), "--source-provenance", "synthetic-test",
                     "--rate", str(rate), "--duration-sec", "1",
                     "--source-a-cfo-hz", "300",
@@ -72,6 +73,11 @@ class AdversarialMixtureTest(unittest.TestCase):
             }
         )
         self.assertGreater(collision["candidate_metrics"]["collision_frame_count"], 0)
+        self.assertEqual(
+            collision["candidate_metrics"]["false_candidate_count"],
+            collision["candidate_metrics"]["candidate_count"]
+            - collision["candidate_metrics"]["collision_observation_count"],
+        )
         self.assertEqual(collision["phy_metrics"]["header_recovery"], None)
         equal_cfo_sequential = next(
             case for case in report["cases"]
@@ -112,6 +118,39 @@ class AdversarialMixtureTest(unittest.TestCase):
             weak["candidate_metrics"]["missed_source_candidate_count"],
             weak["single_max_baseline"]["missed_source_candidate_count"],
         )
+
+    def test_rejects_unbounded_or_nonfinite_work_coordinates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.cf32"
+            np.zeros(1, dtype="<c8").tofile(source)
+
+            cases = (
+                (["--nfft", "1048577"], "nfft must not exceed"),
+                (["--rate", "nan"], "must be finite"),
+                (
+                    ["--rate", "1e308", "--duration-sec", "1e308"],
+                    "source slice must not exceed",
+                ),
+                (
+                    ["--cfo-separations-hz", *("1" for _ in range(1001))],
+                    "matrix exceeds",
+                ),
+            )
+            for extra, expected_error in cases:
+                result = subprocess.run(
+                    [
+                        sys.executable, str(SCRIPT), str(source), str(source),
+                        "--output", str(root / "matrix.json"),
+                        "--source-provenance", "synthetic-test",
+                        "--duration-sec", "1", *extra,
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected_error, result.stderr)
 
 
 if __name__ == "__main__":

@@ -1038,10 +1038,13 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
     std::size_t maximum_peaks_per_frame, double minimum_peak_separation_hz) {
     const auto nfft = cfg.detector_nfft;
     if (nfft < 2 || cfg.detector_step == 0 || cfg.detector_step > nfft ||
-        cfg.sample_rate <= 0 || iq.size() < nfft) {
+        !std::isfinite(cfg.sample_rate) || cfg.sample_rate <= 0 ||
+        !std::isfinite(cfg.detector_score_db) || iq.size() < nfft) {
         throw std::runtime_error("invalid spectral candidate extractor configuration");
     }
-    if (maximum_peaks_per_frame == 0 || minimum_peak_separation_hz < 0) {
+    if (maximum_peaks_per_frame == 0 ||
+        maximum_peaks_per_frame > kMaximumSpectralPeaksPerFrame ||
+        !std::isfinite(minimum_peak_separation_hz) || minimum_peak_separation_hz < 0) {
         throw std::runtime_error("invalid spectral candidate limits");
     }
 
@@ -1059,6 +1062,9 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
     std::iota(indices.begin(), indices.end(), 0);
     std::vector<SpectralCandidate> candidates;
     const std::size_t frames = 1 + (iq.size() - nfft) / cfg.detector_step;
+    if (frames > candidates.max_size() / maximum_peaks_per_frame) {
+        throw std::runtime_error("spectral candidate count exceeds addressable memory");
+    }
     candidates.reserve(frames * maximum_peaks_per_frame);
     const auto candidate_count = std::min(
         nfft, std::max<std::size_t>(128, maximum_peaks_per_frame * 32));

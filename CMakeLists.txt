@@ -40,7 +40,16 @@ install(TARGETS lrfhss_rx RUNTIME DESTINATION bin)
 
 if(LRFHSS_BUILD_TESTS)
     enable_testing()
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_executable(lrfhss_tests tests/test_vectors.cpp)
     target_link_libraries(lrfhss_tests PRIVATE lrfhss_decoder)
     add_test(NAME lrfhss_unit_vectors COMMAND lrfhss_tests)
+    add_test(
+        NAME lrfhss_adversarial_mixture
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests/test_adversarial_mixture.py
+    )
+    set_tests_properties(
+        lrfhss_adversarial_mixture
+        PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
 endif()

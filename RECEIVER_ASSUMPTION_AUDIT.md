@@ -140,6 +140,11 @@ Swap the two source arguments for the opposite near-far direction. `--retain-iq-
 optionally preserves every generated mixture; otherwise cases are evaluated in
 memory to avoid multiplying large IQ artifacts.
 
+The harness rejects non-finite coordinates and bounds one run to 1,000 cases,
+1,048,576 FFT points, 64 peaks per frame, 10,000,000 samples per isolated slice,
+and 16 GiB of optional retained mixtures. These are execution-safety limits, not
+measured PHY performance boundaries.
+
 ```bash
 python3 scripts/adversarial_mixture.py isolated-a.cf32 isolated-b.cf32 \
   --output matrix.json --source-provenance real-lr1121 \

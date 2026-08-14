@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
+# noqa: SIZE_OK - one executable keeps mixture coordinates and evidence accounting together.
 
 import argparse
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 import time
-from typing import Literal
+from typing import Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -15,6 +17,11 @@ from discover_cfo_lattices import select_frame_peaks
 
 
 Overlap = Literal["no", "partial", "full"]
+MAXIMUM_CASES: Final = 1000
+MAXIMUM_NFFT: Final = 1_048_576
+MAXIMUM_PEAKS_PER_FRAME: Final = 64
+MAXIMUM_SOURCE_SAMPLES: Final = 10_000_000
+MAXIMUM_RETAINED_IQ_BYTES: Final = 16 * 1024**3
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,12 +99,16 @@ def sha256_file(path: Path) -> str:
 def read_slice(path: Path, start_sec: float, duration_sec: float,
                sample_rate: float) -> NDArray[np.complex64]:
     if path.stat().st_size % np.dtype("<c8").itemsize:
-        raise ValueError(f"{path} is not interleaved little-endian complex float32 IQ")
+        raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
+            f"{path} is not interleaved little-endian complex float32 IQ"
+        )
     total = path.stat().st_size // np.dtype("<c8").itemsize
     start = round(start_sec * sample_rate)
     count = round(duration_sec * sample_rate)
     if start < 0 or count <= 0 or start + count > total:
-        raise ValueError(f"requested slice is outside {path}")
+        raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
+            f"requested slice is outside {path}"
+        )
     source = np.memmap(path, mode="r", dtype="<c8", shape=(total,))
     return np.asarray(source[start : start + count], dtype=np.complex64).copy()
 
@@ -106,7 +117,8 @@ def frequency_shift(samples: NDArray[np.complex64], source_cfo_hz: float,
                     target_cfo_hz: float, sample_rate: float,
                     amplitude: float) -> NDArray[np.complex64]:
     index = np.arange(samples.size, dtype=np.float64)
-    rotation = np.exp(2j * np.pi * (target_cfo_hz - source_cfo_hz) * index / sample_rate)
+    shift_hz = math.remainder(target_cfo_hz - source_cfo_hz, sample_rate)
+    rotation = np.exp(2j * np.pi * shift_hz * index / sample_rate)
     return np.asarray(amplitude * samples * rotation, dtype=np.complex64)
 
 
@@ -123,10 +135,10 @@ def place(samples: NDArray[np.complex64], start: int,
 
 def extract_peaks(samples: NDArray[np.complex64], settings: DetectorSettings,
                   maximum_peaks: int) -> list[Peak]:
-    window = np.hanning(settings.nfft).astype(np.float64)
-    frequencies = np.fft.fftfreq(settings.nfft, d=1.0 / settings.sample_rate_hz)
     if samples.size < settings.nfft:
         return []
+    window = np.hanning(settings.nfft).astype(np.float64)
+    frequencies = np.fft.fftfreq(settings.nfft, d=1.0 / settings.sample_rate_hz)
     frame_count = 1 + (samples.size - settings.nfft) // settings.hop
     peaks: list[Peak] = []
     for frame_index in range(frame_count):
@@ -170,11 +182,13 @@ def candidate_metrics(expected_a: list[Peak], expected_b: list[Peak],
             settings.sample_rate_hz,
         ) <= settings.match_tolerance_hz:
             collision_frames += 1
-            collision_observations += int(any(
+            matching_collision = int(any(
                 circular_distance(peak.frequency_hz, source_peaks[0].frequency_hz,
                                   settings.sample_rate_hz) <= settings.match_tolerance_hz
                 for peak in observed
             ))
+            collision_observations += matching_collision
+            false_count += len(observed) - matching_collision
             continue
 
         expected_count += len(source_peaks)
@@ -214,11 +228,18 @@ def candidate_metrics(expected_a: list[Peak], expected_b: list[Peak],
 
 
 def parse_overlap(value: str) -> Overlap:
-    match value:
+    match value:  # noqa: MATCH_OK - argparse passes an open string, not a closed variant.
         case "no" | "partial" | "full":
             return value
         case _:
             raise argparse.ArgumentTypeError("overlap must be no, partial, or full")
+
+
+def finite_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise argparse.ArgumentTypeError("value must be finite")
+    return parsed
 
 
 def main() -> int:
@@ -230,37 +251,67 @@ def main() -> int:
         "--source-provenance", choices=("real-lr1121", "synthetic-test", "unknown"),
         required=True,
     )
-    parser.add_argument("--rate", type=float, default=2.5e6)
-    parser.add_argument("--source-a-start-sec", type=float, default=0.0)
-    parser.add_argument("--source-b-start-sec", type=float, default=0.0)
-    parser.add_argument("--duration-sec", type=float, required=True)
-    parser.add_argument("--source-a-cfo-hz", type=float, default=0.0)
-    parser.add_argument("--source-b-cfo-hz", type=float, default=0.0)
+    parser.add_argument("--rate", type=finite_float, default=2.5e6)
+    parser.add_argument("--source-a-start-sec", type=finite_float, default=0.0)
+    parser.add_argument("--source-b-start-sec", type=finite_float, default=0.0)
+    parser.add_argument("--duration-sec", type=finite_float, required=True)
+    parser.add_argument("--source-a-cfo-hz", type=finite_float, default=0.0)
+    parser.add_argument("--source-b-cfo-hz", type=finite_float, default=0.0)
     parser.add_argument(
-        "--cfo-separations-hz", type=float, nargs="+",
+        "--cfo-separations-hz", type=finite_float, nargs="+",
         default=(3000, 2500, 2000, 1500, 1000, 750, 500, 250, 0),
     )
-    parser.add_argument("--near-far-db", type=float, nargs="+", default=(0, 3, 6, 10, 15))
+    parser.add_argument(
+        "--near-far-db", type=finite_float, nargs="+", default=(0, 3, 6, 10, 15),
+    )
     parser.add_argument(
         "--overlaps", type=parse_overlap, nargs="+", default=("no", "partial", "full"),
     )
     parser.add_argument("--nfft", type=int, default=32768)
     parser.add_argument("--hop", type=int, default=8192)
-    parser.add_argument("--minimum-score-db", type=float, default=35.0)
+    parser.add_argument("--minimum-score-db", type=finite_float, default=35.0)
     parser.add_argument("--maximum-peaks-per-frame", type=int, default=4)
-    parser.add_argument("--minimum-peak-separation-hz", type=float, default=150.0)
-    parser.add_argument("--match-tolerance-hz", type=float, default=150.0)
+    parser.add_argument("--minimum-peak-separation-hz", type=finite_float, default=150.0)
+    parser.add_argument("--match-tolerance-hz", type=finite_float, default=150.0)
     parser.add_argument("--retain-iq-dir", type=Path)
     args = parser.parse_args()
 
     if args.rate <= 0 or args.duration_sec <= 0 or args.nfft <= 1 or args.hop <= 0:
         parser.error("rate, duration, nfft, and hop must be positive")
-    if args.hop > args.nfft or args.maximum_peaks_per_frame <= 0:
+    if args.nfft > MAXIMUM_NFFT:
+        parser.error(f"nfft must not exceed {MAXIMUM_NFFT}")
+    if args.hop > args.nfft or not 1 <= args.maximum_peaks_per_frame <= MAXIMUM_PEAKS_PER_FRAME:
         parser.error("hop/peak configuration is invalid")
     if args.minimum_peak_separation_hz < 0 or args.match_tolerance_hz < 0:
         parser.error("frequency tolerances must be non-negative")
     if any(value < 0 for value in [*args.cfo_separations_hz, *args.near_far_db]):
         parser.error("CFO separation and near-far coordinates must be non-negative")
+    if any(value > args.rate for value in args.cfo_separations_hz):
+        parser.error("CFO separation must not exceed the sample rate")
+    if any(value > 300 for value in args.near_far_db):
+        parser.error("near-far coordinates must not exceed 300 dB")
+    if any(
+        abs(value) > args.rate / 2
+        for value in (args.source_a_cfo_hz, args.source_b_cfo_hz)
+    ):
+        parser.error("declared source CFO must be inside the sampled Nyquist interval")
+    if max(args.minimum_peak_separation_hz, args.match_tolerance_hz) > args.rate / 2:
+        parser.error("frequency tolerances must not exceed half the sample rate")
+    case_count = len(args.cfo_separations_hz) * len(args.near_far_db) * len(args.overlaps)
+    if case_count > MAXIMUM_CASES:
+        parser.error(f"matrix exceeds {MAXIMUM_CASES} cases")
+    source_samples = args.duration_sec * args.rate
+    if not math.isfinite(source_samples) or source_samples > MAXIMUM_SOURCE_SAMPLES:
+        parser.error(f"source slice must not exceed {MAXIMUM_SOURCE_SAMPLES} samples")
+    source_sample_count = round(source_samples)
+    if args.retain_iq_dir:
+        retained_samples = sum(
+            max(source_sample_count, overlap_start(overlap, source_sample_count)
+                + source_sample_count)
+            for overlap in args.overlaps
+        ) * len(args.cfo_separations_hz) * len(args.near_far_db)
+        if retained_samples * np.dtype("<c8").itemsize > MAXIMUM_RETAINED_IQ_BYTES:
+            parser.error("retained IQ matrix would exceed 16 GiB")
 
     source_a = read_slice(args.source_a, args.source_a_start_sec, args.duration_sec, args.rate)
     source_b = read_slice(args.source_b, args.source_b_start_sec, args.duration_sec, args.rate)
@@ -340,7 +391,9 @@ def main() -> int:
         "cases": [asdict(case) for case in cases],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    args.output.write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8",
+    )
     print(f"wrote {len(cases)} adversarial cases to {args.output}")
     return 0
 
