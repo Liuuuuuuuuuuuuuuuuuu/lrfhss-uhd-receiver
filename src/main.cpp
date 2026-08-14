@@ -8,7 +8,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <charconv>
+#include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <csignal>
 #include <cstdlib>
 #include <deque>
@@ -22,16 +25,28 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
 
 std::atomic<bool> g_stop{false};
+constexpr std::streamoff kMaximumCandidateJsonlBytes = 128LL * 1024 * 1024;
 
 void signal_handler(int) { g_stop.store(true); }
+
+std::size_t parse_size(const std::string& value, const char* option) {
+    std::size_t parsed = 0;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+    if (error != std::errc{} || end != value.data() + value.size()) {
+        throw std::runtime_error(std::string(option) + " requires an unsigned integer");
+    }
+    return parsed;
+}
 
 struct Options {
     std::string file;
@@ -39,6 +54,8 @@ struct Options {
     std::string jsonl;
     std::string failure_dir;
     std::string save_first_valid;
+    std::string candidate_jsonl;
+    std::string candidate_baseline_jsonl;
     bool uhd = false;
     bool stream = false;
     bool fixed_windows = false;
@@ -59,6 +76,10 @@ struct Options {
     double run_seconds = 0.0;
     int repeat = 1;
     int payload_timing_list_size = 3;
+    std::size_t maximum_peaks_per_frame = 4;
+    double minimum_peak_separation_hz = 150.0;
+    std::size_t candidate_nfft = 32768;
+    std::size_t candidate_step = 8192;
     std::size_t channel = 0;
     std::size_t queue_depth = 3;
 };
@@ -76,6 +97,12 @@ void usage(const char* executable) {
         << "          [--detector-score-db 35]\n"
         << "          [--phy-profile legacy|rp002]\n"
         << "          [--payload-timing-list-size 3]\n"
+        << "Candidate pool: " << executable
+        << " --file shared.cf32 --candidate-jsonl candidates.jsonl\n"
+        << "          [--maximum-peaks-per-frame 4 (1..64)]"
+        << " [--minimum-peak-separation-hz 150]\n"
+        << "          [--candidate-nfft 32768] [--candidate-step 8192]"
+        << " [--candidate-baseline-jsonl baseline.jsonl]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
         << "          [--save-first-valid baseline.cf32]\n\n"
@@ -95,6 +122,10 @@ Options parse(int argc, char** argv) {
         else if (arg == "--jsonl") options.jsonl = value(i);
         else if (arg == "--failure-dir") options.failure_dir = value(i);
         else if (arg == "--save-first-valid") options.save_first_valid = value(i);
+        else if (arg == "--candidate-jsonl") options.candidate_jsonl = value(i);
+        else if (arg == "--candidate-baseline-jsonl") {
+            options.candidate_baseline_jsonl = value(i);
+        }
         else if (arg == "--uhd") options.uhd = true;
         else if (arg == "--stream") options.stream = true;
         else if (arg == "--fixed-windows") options.fixed_windows = true;
@@ -120,6 +151,18 @@ Options parse(int argc, char** argv) {
         else if (arg == "--payload-timing-list-size") {
             options.payload_timing_list_size = std::stoi(value(i));
         }
+        else if (arg == "--maximum-peaks-per-frame") {
+            options.maximum_peaks_per_frame = parse_size(value(i), "--maximum-peaks-per-frame");
+        }
+        else if (arg == "--minimum-peak-separation-hz") {
+            options.minimum_peak_separation_hz = std::stod(value(i));
+        }
+        else if (arg == "--candidate-nfft") {
+            options.candidate_nfft = parse_size(value(i), "--candidate-nfft");
+        }
+        else if (arg == "--candidate-step") {
+            options.candidate_step = parse_size(value(i), "--candidate-step");
+        }
         else if (arg == "--queue-depth") options.queue_depth = std::stoul(value(i));
         else if (arg == "--help" || arg == "-h") { usage(argv[0]); std::exit(0); }
         else throw std::runtime_error("unknown option: " + arg);
@@ -134,6 +177,31 @@ Options parse(int argc, char** argv) {
     if (options.payload_timing_list_size <= 0) {
         throw std::runtime_error("--payload-timing-list-size must be positive");
     }
+    if (!std::isfinite(options.rate) || options.rate <= 0 ||
+        !std::isfinite(options.detector_score_db)) {
+        throw std::runtime_error("candidate detector rate/score must be finite and valid");
+    }
+    if (options.maximum_peaks_per_frame == 0 ||
+        options.maximum_peaks_per_frame > lrfhss::kMaximumSpectralPeaksPerFrame ||
+        !std::isfinite(options.minimum_peak_separation_hz) ||
+        options.minimum_peak_separation_hz < 0) {
+        throw std::runtime_error("candidate peak limits are invalid");
+    }
+    if (!options.candidate_jsonl.empty() && (options.stream || options.file.empty())) {
+        throw std::runtime_error("--candidate-jsonl requires --file without --stream");
+    }
+    if (!options.candidate_baseline_jsonl.empty() &&
+        (options.candidate_jsonl.empty() ||
+         options.candidate_baseline_jsonl == options.candidate_jsonl)) {
+        throw std::runtime_error(
+            "--candidate-baseline-jsonl requires a distinct --candidate-jsonl path");
+    }
+    if (options.candidate_nfft < 2 ||
+        options.candidate_nfft > lrfhss::kMaximumSpectralCandidateNfft ||
+        options.candidate_step == 0 ||
+        options.candidate_step > options.candidate_nfft) {
+        throw std::runtime_error("candidate FFT/step configuration is invalid");
+    }
     if (options.packetizer_end_silence_sec <= 0.0) {
         throw std::runtime_error("--packetizer-end-silence must be positive");
     }
@@ -144,6 +212,94 @@ Options parse(int argc, char** argv) {
         throw std::runtime_error("--phy-profile must be legacy or rp002");
     }
     return options;
+}
+
+void write_candidates(const std::string& path,
+                      const std::vector<lrfhss::SpectralCandidate>& candidates,
+                      const lrfhss::Config& config, const Options& options,
+                      std::size_t sample_count) {
+    if (candidates.size() > lrfhss::kMaximumSpectralCandidates) {
+        throw std::runtime_error("candidate JSONL exceeds candidate count limit");
+    }
+    const auto finite_candidate = [](const lrfhss::SpectralCandidate& candidate) {
+        return std::isfinite(candidate.time_sec) && std::isfinite(candidate.duration_sec) &&
+               std::isfinite(candidate.frequency_offset_hz) &&
+               std::isfinite(candidate.score_db) && std::isfinite(candidate.power) &&
+               std::isfinite(candidate.noise_power);
+    };
+    if (!std::all_of(candidates.begin(), candidates.end(), finite_candidate)) {
+        throw std::runtime_error("candidate JSONL contains non-finite values");
+    }
+    std::ostringstream output;
+    const auto check_output = [&output] {
+        const auto position = output.tellp();
+        if (!output || position < 0 || position > kMaximumCandidateJsonlBytes) {
+            throw std::runtime_error("candidate JSONL exceeds 128 MiB output limit");
+        }
+    };
+    output << std::setprecision(15)
+           << "{\"type\":\"metadata\",\"schema\":\"lrfhss-shared-candidates-v1\""
+           << ",\"sample_rate_hz\":" << config.sample_rate
+           << ",\"sample_count\":" << sample_count
+           << ",\"detector_nfft\":" << config.detector_nfft
+           << ",\"detector_step\":" << config.detector_step
+           << ",\"detector_score_db\":" << config.detector_score_db
+           << ",\"maximum_peaks_per_frame\":" << options.maximum_peaks_per_frame
+           << ",\"minimum_peak_separation_hz\":"
+           << options.minimum_peak_separation_hz
+           << ",\"uses_global_silence\":false"
+           << ",\"uses_cfo_as_identity\":false"
+           << ",\"uses_application_truth\":false}\n";
+    check_output();
+    for (const auto& candidate : candidates) {
+        output << "{\"type\":\"spectral_candidate\""
+               << ",\"frame_index\":" << candidate.frame_index
+               << ",\"frame_start_sample\":" << candidate.frame_start_sample
+               << ",\"frame_end_sample\":" << candidate.frame_end_sample
+               << ",\"time_sec\":" << candidate.time_sec
+               << ",\"duration_sec\":" << candidate.duration_sec
+               << ",\"frequency_offset_hz\":" << candidate.frequency_offset_hz
+               << ",\"score_db\":" << candidate.score_db
+               << ",\"power\":" << candidate.power
+               << ",\"noise_power\":" << candidate.noise_power << "}\n";
+        check_output();
+    }
+    const auto contents = output.str();
+    const auto final_path = std::filesystem::path(path);
+    auto temporary_template = (
+        final_path.parent_path() / ("." + final_path.filename().string() + ".tmp.XXXXXX")
+    ).string();
+    std::vector<char> temporary_buffer(temporary_template.begin(), temporary_template.end());
+    temporary_buffer.push_back('\0');
+    const int descriptor = ::mkstemp(temporary_buffer.data());
+    if (descriptor < 0) {
+        throw std::runtime_error("cannot open candidate JSONL output: " + path);
+    }
+    const auto temporary = std::filesystem::path(temporary_buffer.data());
+    std::FILE* destination = ::fdopen(descriptor, "wb");
+    if (!destination) {
+        ::close(descriptor);
+        std::filesystem::remove(temporary);
+        throw std::runtime_error("cannot open candidate JSONL output: " + path);
+    }
+    const bool write_failed = std::fwrite(contents.data(), 1, contents.size(), destination) !=
+                                  contents.size() ||
+                              std::fflush(destination) != 0 ||
+                              ::fsync(::fileno(destination)) != 0;
+    const bool close_failed = std::fclose(destination) != 0;
+    if (write_failed || close_failed) {
+        std::filesystem::remove(temporary);
+        throw std::runtime_error("failed while writing candidate JSONL output: " + path);
+    }
+    std::error_code rename_error;
+    std::filesystem::rename(temporary, final_path, rename_error);
+    if (rename_error) {
+        std::filesystem::remove(temporary);
+        throw std::runtime_error(
+            "cannot replace candidate JSONL output: " + path + ": " + rename_error.message());
+    }
+    std::cout << "candidate pool: " << candidates.size() << " unresolved peaks -> " << path
+              << '\n';
 }
 
 void print_result(const lrfhss::DecodeResult& result) {
@@ -756,6 +912,10 @@ int main(int argc, char** argv) {
         config.center_frequency = options.frequency;
         config.payload_timing_list_size = options.payload_timing_list_size;
         config.detector_score_db = options.detector_score_db;
+        if (!options.candidate_jsonl.empty()) {
+            config.detector_nfft = options.candidate_nfft;
+            config.detector_step = options.candidate_step;
+        }
         config.sync_word = options.phy_profile == "rp002" ? 0x2C0F7995U : 0x12AD101BU;
 
         if (options.stream) {
@@ -772,7 +932,10 @@ int main(int argc, char** argv) {
             ++iteration;
             std::vector<lrfhss::Sample> samples;
             if (!options.file.empty()) {
-                samples = lrfhss::read_cf32_le(options.file);
+                samples = lrfhss::read_cf32_le(
+                    options.file, options.candidate_jsonl.empty()
+                                      ? std::numeric_limits<std::size_t>::max()
+                                      : lrfhss::kMaximumSpectralCandidateInputSamples);
             } else {
 #ifdef LRFHSS_HAVE_UHD
                 lrfhss::UhdCaptureConfig capture;
@@ -791,6 +954,25 @@ int main(int argc, char** argv) {
             }
             std::cerr << "processing " << samples.size() << " complex samples\n";
             if (!options.save.empty()) lrfhss::write_cf32_le(options.save, samples);
+            if (!options.candidate_jsonl.empty()) {
+                const auto candidates = lrfhss::extract_spectral_candidates(
+                    samples, config, options.maximum_peaks_per_frame,
+                    options.minimum_peak_separation_hz);
+                const auto baseline = options.candidate_baseline_jsonl.empty()
+                                          ? std::vector<lrfhss::SpectralCandidate>{}
+                                          : lrfhss::extract_spectral_candidates(
+                                                samples, config, 1,
+                                                options.minimum_peak_separation_hz);
+                write_candidates(options.candidate_jsonl, candidates, config, options,
+                                 samples.size());
+                if (!options.candidate_baseline_jsonl.empty()) {
+                    auto baseline_options = options;
+                    baseline_options.maximum_peaks_per_frame = 1;
+                    write_candidates(options.candidate_baseline_jsonl, baseline, config,
+                                     baseline_options, samples.size());
+                }
+                return 0;
+            }
             try {
                 const auto result = lrfhss::decode(samples, config);
                 print_result(result);

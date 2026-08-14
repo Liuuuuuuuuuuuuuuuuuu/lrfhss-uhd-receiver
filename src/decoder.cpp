@@ -174,14 +174,16 @@ std::pair<std::size_t, std::size_t> time_window(const std::vector<Sample>& iq, d
     return {i0, i1};
 }
 
-std::vector<Hop> detect_hops(const std::vector<Sample>& iq, const Config& cfg) {
+std::vector<Hop> detect_hops_single_max_baseline(const std::vector<Sample>& iq,
+                                                  const Config& cfg) {
     const auto nfft = cfg.detector_nfft;
     if (iq.size() < nfft) throw std::runtime_error("IQ capture is shorter than one detector FFT");
     const std::size_t frames = 1 + (iq.size() - nfft) / cfg.detector_step;
     std::vector<double> peak_frequency(frames), score_db(frames), times(frames);
-    std::vector<fftwf_complex> input(nfft), output(nfft);
-    auto plan = fftwf_plan_dft_1d(static_cast<int>(nfft), input.data(), output.data(), FFTW_FORWARD,
-                                  FFTW_ESTIMATE);
+    std::vector<float> input(2 * nfft), output(2 * nfft);
+    auto plan = fftwf_plan_dft_1d(
+        static_cast<int>(nfft), reinterpret_cast<fftwf_complex*>(input.data()),
+        reinterpret_cast<fftwf_complex*>(output.data()), FFTW_FORWARD, FFTW_ESTIMATE);
     if (!plan) throw std::runtime_error("FFTW plan creation failed");
 
     std::vector<float> power(nfft);
@@ -189,14 +191,15 @@ std::vector<Hop> detect_hops(const std::vector<Sample>& iq, const Config& cfg) {
         const auto start = frame * cfg.detector_step;
         for (std::size_t n = 0; n < nfft; ++n) {
             const float window = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * kPi * n / (nfft - 1)));
-            input[n][0] = iq[start + n].real() * window;
-            input[n][1] = iq[start + n].imag() * window;
+            input[2 * n] = iq[start + n].real() * window;
+            input[2 * n + 1] = iq[start + n].imag() * window;
         }
         fftwf_execute(plan);
         std::size_t maximum_index = 0;
         float maximum_power = -1;
         for (std::size_t k = 0; k < nfft; ++k) {
-            power[k] = output[k][0] * output[k][0] + output[k][1] * output[k][1];
+            power[k] = output[2 * k] * output[2 * k] +
+                       output[2 * k + 1] * output[2 * k + 1];
             if (power[k] > maximum_power) {
                 maximum_power = power[k];
                 maximum_index = k;
@@ -1014,12 +1017,16 @@ HopSequenceCheck verify_hops(const std::vector<Hop>& hops, const Header& header,
 
 } // namespace
 
-std::vector<Sample> read_cf32_le(const std::string& path) {
+std::vector<Sample> read_cf32_le(const std::string& path, std::size_t maximum_samples) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) throw std::runtime_error("cannot open IQ file: " + path);
     const auto bytes = file.tellg();
     if (bytes < 0 || bytes % static_cast<std::streamoff>(2 * sizeof(float)) != 0) {
         throw std::runtime_error("IQ file is not interleaved float32 I/Q");
+    }
+    constexpr auto bytes_per_sample = static_cast<std::streamoff>(2 * sizeof(float));
+    if (static_cast<std::uintmax_t>(bytes / bytes_per_sample) > maximum_samples) {
+        throw std::runtime_error("IQ file exceeds sample limit");
     }
     file.seekg(0);
     std::vector<float> raw(static_cast<std::size_t>(bytes) / sizeof(float));
@@ -1028,6 +1035,121 @@ std::vector<Sample> read_cf32_le(const std::string& path) {
     std::vector<Sample> result(raw.size() / 2);
     for (std::size_t k = 0; k < result.size(); ++k) result[k] = {raw[2 * k], raw[2 * k + 1]};
     return result;
+}
+
+std::vector<SpectralCandidate> extract_spectral_candidates(
+    const std::vector<Sample>& iq, const Config& cfg,
+    std::size_t maximum_peaks_per_frame, double minimum_peak_separation_hz) {
+    const auto nfft = cfg.detector_nfft;
+    if (nfft < 2 || nfft > kMaximumSpectralCandidateNfft ||
+        cfg.detector_step == 0 || cfg.detector_step > nfft ||
+        !std::isfinite(cfg.sample_rate) || cfg.sample_rate <= 0 ||
+        !std::isfinite(cfg.detector_score_db) || iq.size() < nfft) {
+        throw std::runtime_error("invalid spectral candidate extractor configuration");
+    }
+    if (maximum_peaks_per_frame == 0 ||
+        maximum_peaks_per_frame > kMaximumSpectralPeaksPerFrame ||
+        !std::isfinite(minimum_peak_separation_hz) || minimum_peak_separation_hz < 0) {
+        throw std::runtime_error("invalid spectral candidate limits");
+    }
+    if (iq.size() > kMaximumSpectralCandidateInputSamples) {
+        throw std::runtime_error("spectral candidate input exceeds sample limit");
+    }
+    if (!std::all_of(iq.begin(), iq.end(), [](const Sample& sample) {
+            return std::isfinite(sample.real()) && std::isfinite(sample.imag());
+        })) {
+        throw std::runtime_error("spectral candidate input contains non-finite IQ");
+    }
+    const std::size_t frames = 1 + (iq.size() - nfft) / cfg.detector_step;
+    if (frames > kMaximumSpectralCandidateFrames) {
+        throw std::runtime_error("spectral candidate input exceeds frame limit");
+    }
+    if (frames > kMaximumSpectralCandidateFftPoints / nfft) {
+        throw std::runtime_error("spectral candidate work exceeds limit");
+    }
+
+    std::vector<float> input(2 * nfft), output(2 * nfft), power(nfft);
+    auto plan = fftwf_plan_dft_1d(
+        static_cast<int>(nfft), reinterpret_cast<fftwf_complex*>(input.data()),
+        reinterpret_cast<fftwf_complex*>(output.data()), FFTW_FORWARD, FFTW_ESTIMATE);
+    if (!plan) throw std::runtime_error("FFTW plan creation failed");
+    struct PlanGuard {
+        fftwf_plan value;
+        ~PlanGuard() { fftwf_destroy_plan(value); }
+    } plan_guard{plan};
+
+    std::vector<std::size_t> indices(nfft);
+    std::iota(indices.begin(), indices.end(), 0);
+    std::vector<SpectralCandidate> candidates;
+    candidates.reserve(std::min(
+        kMaximumSpectralCandidates, frames * maximum_peaks_per_frame));
+    const auto candidate_count = std::min(
+        nfft, std::max<std::size_t>(128, maximum_peaks_per_frame * 32));
+
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        const auto start = frame * cfg.detector_step;
+        for (std::size_t sample = 0; sample < nfft; ++sample) {
+            const float window = static_cast<float>(
+                0.5 - 0.5 * std::cos(2.0 * kPi * sample / (nfft - 1)));
+            input[2 * sample] = iq[start + sample].real() * window;
+            input[2 * sample + 1] = iq[start + sample].imag() * window;
+        }
+        fftwf_execute(plan);
+        for (std::size_t bin = 0; bin < nfft; ++bin) {
+            power[bin] = output[2 * bin] * output[2 * bin] +
+                         output[2 * bin + 1] * output[2 * bin + 1];
+            if (!std::isfinite(power[bin])) {
+                throw std::runtime_error("spectral candidate FFT produced non-finite power");
+            }
+        }
+        const float noise = median(power);
+        std::partial_sort(
+            indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(candidate_count),
+            indices.end(), [&power](std::size_t first, std::size_t second) {
+                return power[first] > power[second];
+            });
+
+        std::vector<double> selected_frequencies;
+        selected_frequencies.reserve(maximum_peaks_per_frame);
+        for (std::size_t rank = 0; rank < candidate_count; ++rank) {
+            const auto bin = indices[rank];
+            const double score = 10.0 * std::log10(
+                (static_cast<double>(power[bin]) + 1e-30) /
+                (static_cast<double>(noise) + 1e-30));
+            if (score <= cfg.detector_score_db) break;
+            const auto signed_bin = bin < nfft / 2
+                                        ? static_cast<long long>(bin)
+                                        : static_cast<long long>(bin) -
+                                              static_cast<long long>(nfft);
+            const double frequency = signed_bin * cfg.sample_rate / nfft;
+            const bool separated = std::all_of(
+                selected_frequencies.begin(), selected_frequencies.end(),
+                [&](double previous) {
+                    double distance = std::abs(frequency - previous);
+                    distance = std::min(distance, cfg.sample_rate - distance);
+                    return distance >= minimum_peak_separation_hz;
+                });
+            if (!separated) continue;
+            if (candidates.size() >= kMaximumSpectralCandidates) {
+                throw std::runtime_error("spectral candidate count exceeds limit");
+            }
+
+            candidates.push_back({
+                .frame_index = frame,
+                .frame_start_sample = start,
+                .frame_end_sample = start + nfft,
+                .time_sec = (start + nfft / 2.0) / cfg.sample_rate,
+                .duration_sec = nfft / cfg.sample_rate,
+                .frequency_offset_hz = frequency,
+                .score_db = score,
+                .power = power[bin],
+                .noise_power = noise,
+            });
+            selected_frequencies.push_back(frequency);
+            if (selected_frequencies.size() >= maximum_peaks_per_frame) break;
+        }
+    }
+    return candidates;
 }
 
 void write_cf32_le(const std::string& path, const std::vector<Sample>& samples) {
@@ -1135,7 +1257,7 @@ std::string hex_bytes(const std::vector<std::uint8_t>& bytes) {
 }
 
 DecodeResult decode(const std::vector<Sample>& iq, const Config& cfg) {
-    const auto detected = detect_hops(iq, cfg);
+    const auto detected = detect_hops_single_max_baseline(iq, cfg);
 
     // A continuous window may contain the tail of one packet, one complete
     // packet and the head of the next. Feeding every detected hop to one
