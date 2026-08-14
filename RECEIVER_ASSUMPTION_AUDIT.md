@@ -152,10 +152,11 @@ The harness rejects non-finite coordinates and IQ, and bounds one run to 1,000 c
 1,048,576 FFT points, 64 peaks per frame, 10,000,000 samples per isolated slice or
 generated mixture, 4,096 analysis frames, 200,000 candidates, and 16 GiB of optional
 retained mixtures. It caps one extraction at 67,108,864 frame-points and the four
-extraction paths across a whole matrix run at 36,238,786,560 frame-points. These are
-execution-safety limits, not measured PHY performance boundaries. The final report
-is published by atomic replacement only after complete serialization and
-synchronization.
+extraction paths across a whole matrix run at 536,870,912 frame-points. Each receiver
+invocation has a 10-second default timeout, configurable up to 60 seconds. These are
+execution-safety limits, not measured PHY performance boundaries; larger retained-IQ
+sweeps must be partitioned into bounded runs. The final report is published by atomic
+replacement only after complete serialization and synchronization.
 
 The C++ candidate diagnostic path separately caps the opened input stream at
 10,000,000 complex samples, 4,096 analysis frames, 200,000 unresolved candidates,

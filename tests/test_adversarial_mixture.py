@@ -194,8 +194,8 @@ class AdversarialMixtureTest(unittest.TestCase):
                 ),
                 (
                     [
-                        "--rate", "10000000", "--duration-sec", "1",
-                        "--nfft", "16384", "--hop", "2442",
+                        "--rate", "1048576", "--duration-sec", "1",
+                        "--nfft", "1048576", "--hop", "1048576",
                         "--cfo-separations-hz", *("1" for _ in range(1000)),
                         "--near-far-db", "0", "--overlaps", "full",
                     ],

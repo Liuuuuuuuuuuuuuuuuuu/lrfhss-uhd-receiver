@@ -30,7 +30,8 @@ MAXIMUM_FRAMES: Final = 4096
 MAXIMUM_CANDIDATES: Final = 200_000
 MAXIMUM_FFT_POINTS: Final = 67_108_864
 FFT_EXTRACTIONS_PER_CASE: Final = 4
-MAXIMUM_MATRIX_FFT_POINTS: Final = 36_238_786_560
+MAXIMUM_MATRIX_FFT_POINTS: Final = 536_870_912
+MAXIMUM_RECEIVER_TIMEOUT_SEC: Final = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +103,7 @@ class ReceiverExtractor:
     executable: Path
     scratch: Path
     settings: DetectorSettings
+    timeout_sec: float
 
     def extract(
         self, samples: NDArray[np.complex64], name: str,
@@ -121,17 +123,27 @@ class ReceiverExtractor:
             "--candidate-nfft", str(self.settings.nfft),
             "--candidate-step", str(self.settings.hop),
         ]
-        completed = subprocess.run(command, check=False, capture_output=True, text=True)
-        if completed.returncode != 0:
-            raise RuntimeError(  # noqa: GENERIC_ERR_OK - receiver stderr is boundary context.
-                f"receiver candidate extraction failed for {name}: {completed.stderr.strip()}"
-            )
-        shared = self._read(shared_path)
-        baseline = self._read(baseline_path)
-        iq_path.unlink()
-        shared_path.unlink()
-        baseline_path.unlink()
-        return shared, baseline
+        try:
+            try:
+                completed = subprocess.run(
+                    command, check=False, capture_output=True, text=True,
+                    timeout=self.timeout_sec,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(  # noqa: GENERIC_ERR_OK - CLI boundary context.
+                    f"receiver candidate extraction timed out after {self.timeout_sec:g} "
+                    f"seconds for {name}"
+                ) from error
+            if completed.returncode != 0:
+                raise RuntimeError(  # noqa: GENERIC_ERR_OK - receiver stderr is boundary context.
+                    f"receiver candidate extraction failed for {name}: "
+                    f"{completed.stderr.strip()}"
+                )
+            return self._read(shared_path), self._read(baseline_path)
+        finally:
+            iq_path.unlink(missing_ok=True)
+            shared_path.unlink(missing_ok=True)
+            baseline_path.unlink(missing_ok=True)
 
     @staticmethod
     def _read(path: Path) -> list[Peak]:
@@ -327,6 +339,7 @@ def main() -> int:
     parser.add_argument("source_b", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--receiver", type=Path, required=True)
+    parser.add_argument("--receiver-timeout-sec", type=finite_float, default=10.0)
     parser.add_argument(
         "--source-provenance", choices=("real-lr1121", "synthetic-test", "unknown"),
         required=True, help="caller declaration only; hardware origin is not authenticated",
@@ -358,6 +371,10 @@ def main() -> int:
 
     if args.rate <= 0 or args.duration_sec <= 0 or args.nfft <= 1 or args.hop <= 0:
         parser.error("rate, duration, nfft, and hop must be positive")
+    if not 0 < args.receiver_timeout_sec <= MAXIMUM_RECEIVER_TIMEOUT_SEC:
+        parser.error(
+            f"receiver timeout must be in (0, {MAXIMUM_RECEIVER_TIMEOUT_SEC:g}] seconds"
+        )
     if args.nfft > MAXIMUM_NFFT:
         parser.error(f"nfft must not exceed {MAXIMUM_NFFT}")
     if args.hop > args.nfft or not 1 <= args.maximum_peaks_per_frame <= MAXIMUM_PEAKS_PER_FRAME:
@@ -437,7 +454,9 @@ def main() -> int:
         receiver_snapshot = scratch / "lrfhss_rx.snapshot"
         shutil.copy2(args.receiver, receiver_snapshot)
         receiver_sha256 = sha256_file(receiver_snapshot)
-        extractor = ReceiverExtractor(receiver_snapshot, scratch, settings)
+        extractor = ReceiverExtractor(
+            receiver_snapshot, scratch, settings, args.receiver_timeout_sec,
+        )
         for separation in args.cfo_separations_hz:
             target_a = -separation / 2.0
             target_b = separation / 2.0

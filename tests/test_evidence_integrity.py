@@ -17,6 +17,35 @@ RECEIVER = Path(os.environ.get("LRFHSS_RX", SCRIPT.parents[1] / "build" / "lrfhs
 
 
 class EvidenceIntegrityTest(unittest.TestCase):
+    def test_receiver_timeout_terminates_stuck_extraction(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.cf32"
+            receiver = root / "stuck-receiver"
+            output = root / "matrix.json"
+            np.zeros(2, dtype="<c8").tofile(source)
+            receiver.write_text("#!/bin/sh\nwhile :; do :; done\n", encoding="utf-8")
+            receiver.chmod(0o700)
+
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT), str(source), str(source),
+                    "--output", str(output), "--source-provenance", "synthetic-test",
+                    "--receiver", str(receiver), "--receiver-timeout-sec", "0.05",
+                    "--rate", "2", "--duration-sec", "1", "--nfft", "2", "--hop", "2",
+                    "--cfo-separations-hz", "0", "--near-far-db", "0", "--overlaps", "full",
+                    "--minimum-peak-separation-hz", "1", "--match-tolerance-hz", "1",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("receiver candidate extraction timed out", result.stderr)
+            self.assertFalse(output.exists())
+
     def test_report_hashes_exact_consumed_source_and_receiver_snapshots(self) -> None:
         rate = 1024.0
         index = np.arange(1024, dtype=np.float64)
