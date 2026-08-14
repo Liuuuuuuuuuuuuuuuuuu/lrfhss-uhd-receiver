@@ -135,7 +135,10 @@ expectation remains an independent NumPy reference. The report records the recei
 binary path and SHA-256 of the private executable snapshot actually invoked. Each
 source SHA-256 covers the consumed slice read through its opened file description,
 not unconsumed bytes in a longer capture, so hashing work is bounded and pathname
-replacement cannot relabel completed measurements. The default matrix is 135 cases:
+replacement cannot relabel completed measurements. Source hardware provenance is
+explicitly stored as `caller-declared-unverified`; a waveform digest proves content
+identity, not that the waveform originated from an LR1121. The default matrix is 135
+cases:
 
 - CFO separation: 3000, 2500, 2000, 1500, 1000, 750, 500, 250, and 0 Hz;
 - B relative attenuation: 0, 3, 6, 10, and 15 dB;

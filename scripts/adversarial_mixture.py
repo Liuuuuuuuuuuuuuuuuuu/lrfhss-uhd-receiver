@@ -223,8 +223,9 @@ def extract_peaks(samples: NDArray[np.complex64], settings: DetectorSettings,
         start = frame_index * settings.hop
         spectrum = np.fft.fft(samples[start : start + settings.nfft] * window)
         power = np.square(np.abs(spectrum))
+        strict_threshold = math.nextafter(settings.minimum_score_db, math.inf)
         selected = select_frame_peaks(
-            power, frequencies, settings.minimum_score_db, maximum_peaks,
+            power, frequencies, strict_threshold, maximum_peaks,
             settings.minimum_peak_separation_hz, settings.sample_rate_hz,
         )
         peaks.extend(Peak(frame_index, frequency, score) for frequency, score in selected)
@@ -328,7 +329,7 @@ def main() -> int:
     parser.add_argument("--receiver", type=Path, required=True)
     parser.add_argument(
         "--source-provenance", choices=("real-lr1121", "synthetic-test", "unknown"),
-        required=True,
+        required=True, help="caller declaration only; hardware origin is not authenticated",
     )
     parser.add_argument("--rate", type=finite_float, default=2.5e6)
     parser.add_argument("--source-a-start-sec", type=finite_float, default=0.0)
@@ -486,7 +487,10 @@ def main() -> int:
 
     report = {
         "schema": "lrfhss-adversarial-mixture-v1",
-        "source_provenance": args.source_provenance,
+        "source_provenance": {
+            "declared": args.source_provenance,
+            "verification": "caller-declared-unverified",
+        },
         "sources": {
             "a": {"path": str(args.source_a), "sha256": source_a_sha256,
                   "declared_cfo_hz": args.source_a_cfo_hz,

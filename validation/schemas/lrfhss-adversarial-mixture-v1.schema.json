@@ -17,7 +17,13 @@
   "properties": {
     "schema": {"const": "lrfhss-adversarial-mixture-v1"},
     "source_provenance": {
-      "enum": ["real-lr1121", "synthetic-test", "unknown"]
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["declared", "verification"],
+      "properties": {
+        "declared": {"enum": ["real-lr1121", "synthetic-test", "unknown"]},
+        "verification": {"const": "caller-declared-unverified"}
+      }
     },
     "sources": {
       "type": "object",

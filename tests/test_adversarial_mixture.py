@@ -54,6 +54,13 @@ class AdversarialMixtureTest(unittest.TestCase):
             report = json.loads(output.read_text(encoding="utf-8"))
 
         self.assertEqual(report["schema"], "lrfhss-adversarial-mixture-v1")
+        self.assertEqual(
+            report["source_provenance"],
+            {
+                "declared": "synthetic-test",
+                "verification": "caller-declared-unverified",
+            },
+        )
         self.assertEqual(report["detector"]["implementation"], "lrfhss_rx")
         self.assertEqual(len(report["detector"]["receiver_sha256"]), 64)
         self.assertEqual(len(report["cases"]), 135)
@@ -123,6 +130,41 @@ class AdversarialMixtureTest(unittest.TestCase):
             weak["candidate_metrics"]["missed_source_candidate_count"],
             weak["single_max_baseline"]["missed_source_candidate_count"],
         )
+
+    def test_silent_source_does_not_fabricate_reference_candidates(self) -> None:
+        rate = 512.0
+        index = np.arange(512, dtype=np.float64)
+        tone = np.exp(2j * np.pi * 100.0 * index / rate).astype("<c8")
+        silence = np.zeros(512, dtype="<c8")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source_a = root / "tone.cf32"
+            source_b = root / "silence.cf32"
+            output = root / "matrix.json"
+            tone.tofile(source_a)
+            silence.tofile(source_b)
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT), str(source_a), str(source_b),
+                    "--output", str(output), "--source-provenance", "synthetic-test",
+                    "--receiver", str(RECEIVER), "--rate", str(rate),
+                    "--duration-sec", "1", "--nfft", "64", "--hop", "64",
+                    "--minimum-score-db", "0", "--cfo-separations-hz", "0",
+                    "--near-far-db", "0", "--overlaps", "full",
+                    "--minimum-peak-separation-hz", "10", "--match-tolerance-hz", "10",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            case = json.loads(output.read_text(encoding="utf-8"))["cases"][0]
+
+        self.assertEqual(
+            case["candidate_metrics"]["source_b_isolated_candidate_count"], 0,
+        )
+        self.assertEqual(case["candidate_metrics"]["missed_source_candidate_count"], 0)
 
     def test_rejects_unbounded_or_nonfinite_work_coordinates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
