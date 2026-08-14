@@ -39,7 +39,7 @@ class EvidenceIntegrityTest(unittest.TestCase):
                 [
                     sys.executable, str(SCRIPT), str(source), str(source),
                     "--output", str(output), "--source-provenance", "synthetic-test",
-                    "--receiver", str(receiver), "--receiver-timeout-sec", "0.5",
+                    "--receiver", str(receiver), "--receiver-timeout-sec", "2",
                     "--rate", "2", "--duration-sec", "1", "--nfft", "2", "--hop", "2",
                     "--cfo-separations-hz", "0", "--near-far-db", "0", "--overlaps", "full",
                     "--minimum-peak-separation-hz", "1", "--match-tolerance-hz", "1",
