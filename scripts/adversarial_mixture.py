@@ -7,6 +7,8 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import subprocess
+import tempfile
 import time
 from typing import Final, Literal
 
@@ -22,6 +24,8 @@ MAXIMUM_NFFT: Final = 1_048_576
 MAXIMUM_PEAKS_PER_FRAME: Final = 64
 MAXIMUM_SOURCE_SAMPLES: Final = 10_000_000
 MAXIMUM_RETAINED_IQ_BYTES: Final = 16 * 1024**3
+MAXIMUM_FRAMES: Final = 4096
+MAXIMUM_CANDIDATES: Final = 200_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +92,53 @@ class CaseResult:
     phy_metrics: PhyMetrics
 
 
+@dataclass(frozen=True, slots=True)
+class ReceiverExtractor:
+    executable: Path
+    scratch: Path
+    settings: DetectorSettings
+
+    def extract(
+        self, samples: NDArray[np.complex64], name: str,
+    ) -> tuple[list[Peak], list[Peak]]:
+        iq_path = self.scratch / f"{name}.cf32"
+        shared_path = self.scratch / f"{name}-shared.jsonl"
+        baseline_path = self.scratch / f"{name}-baseline.jsonl"
+        np.asarray(samples, dtype="<c8").tofile(iq_path)
+        command = [
+            str(self.executable), "--file", str(iq_path),
+            "--candidate-jsonl", str(shared_path),
+            "--candidate-baseline-jsonl", str(baseline_path),
+            "--rate", str(self.settings.sample_rate_hz),
+            "--detector-score-db", str(self.settings.minimum_score_db),
+            "--maximum-peaks-per-frame", str(self.settings.maximum_peaks_per_frame),
+            "--minimum-peak-separation-hz", str(self.settings.minimum_peak_separation_hz),
+            "--candidate-nfft", str(self.settings.nfft),
+            "--candidate-step", str(self.settings.hop),
+        ]
+        completed = subprocess.run(command, check=False, capture_output=True, text=True)
+        if completed.returncode != 0:
+            raise RuntimeError(  # noqa: GENERIC_ERR_OK - receiver stderr is boundary context.
+                f"receiver candidate extraction failed for {name}: {completed.stderr.strip()}"
+            )
+        shared = self._read(shared_path)
+        baseline = self._read(baseline_path)
+        iq_path.unlink()
+        shared_path.unlink()
+        baseline_path.unlink()
+        return shared, baseline
+
+    @staticmethod
+    def _read(path: Path) -> list[Peak]:
+        records = [
+            json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+        return [
+            Peak(record["frame_index"], record["frequency_offset_hz"], record["score_db"])
+            for record in records if record["type"] == "spectral_candidate"
+        ]
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -110,7 +161,12 @@ def read_slice(path: Path, start_sec: float, duration_sec: float,
             f"requested slice is outside {path}"
         )
     source = np.memmap(path, mode="r", dtype="<c8", shape=(total,))
-    return np.asarray(source[start : start + count], dtype=np.complex64).copy()
+    samples = np.asarray(source[start : start + count], dtype=np.complex64).copy()
+    if not np.isfinite(samples).all():
+        raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
+            f"{path} contains non-finite IQ"
+        )
+    return samples
 
 
 def frequency_shift(samples: NDArray[np.complex64], source_cfo_hz: float,
@@ -137,9 +193,13 @@ def extract_peaks(samples: NDArray[np.complex64], settings: DetectorSettings,
                   maximum_peaks: int) -> list[Peak]:
     if samples.size < settings.nfft:
         return []
+    frame_count = 1 + (samples.size - settings.nfft) // settings.hop
+    if frame_count > MAXIMUM_FRAMES:
+        raise ValueError("analysis exceeds 4096 frames")  # noqa: GENERIC_ERR_OK
+    if frame_count * maximum_peaks > MAXIMUM_CANDIDATES:
+        raise ValueError("analysis exceeds 200000 candidates")  # noqa: GENERIC_ERR_OK
     window = np.hanning(settings.nfft).astype(np.float64)
     frequencies = np.fft.fftfreq(settings.nfft, d=1.0 / settings.sample_rate_hz)
-    frame_count = 1 + (samples.size - settings.nfft) // settings.hop
     peaks: list[Peak] = []
     for frame_index in range(frame_count):
         start = frame_index * settings.hop
@@ -247,6 +307,7 @@ def main() -> int:
     parser.add_argument("source_a", type=Path)
     parser.add_argument("source_b", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--receiver", type=Path, required=True)
     parser.add_argument(
         "--source-provenance", choices=("real-lr1121", "synthetic-test", "unknown"),
         required=True,
@@ -304,6 +365,21 @@ def main() -> int:
     if not math.isfinite(source_samples) or source_samples > MAXIMUM_SOURCE_SAMPLES:
         parser.error(f"source slice must not exceed {MAXIMUM_SOURCE_SAMPLES} samples")
     source_sample_count = round(source_samples)
+    maximum_mixture_samples = max(
+        source_sample_count,
+        max(overlap_start(overlap, source_sample_count) + source_sample_count
+            for overlap in args.overlaps),
+    )
+    if maximum_mixture_samples > MAXIMUM_SOURCE_SAMPLES:
+        parser.error(f"generated mixture must not exceed {MAXIMUM_SOURCE_SAMPLES} samples")
+    frame_count = 1 + (maximum_mixture_samples - args.nfft) // args.hop
+    if maximum_mixture_samples >= args.nfft and frame_count > MAXIMUM_FRAMES:
+        parser.error(f"analysis exceeds {MAXIMUM_FRAMES} frames")
+    if (maximum_mixture_samples >= args.nfft and
+            frame_count * args.maximum_peaks_per_frame > MAXIMUM_CANDIDATES):
+        parser.error(f"analysis exceeds {MAXIMUM_CANDIDATES} candidates")
+    if not args.receiver.is_file():
+        parser.error(f"receiver executable does not exist: {args.receiver}")
     if args.retain_iq_dir:
         retained_samples = sum(
             max(source_sample_count, overlap_start(overlap, source_sample_count)
@@ -324,47 +400,54 @@ def main() -> int:
         args.retain_iq_dir.mkdir(parents=True, exist_ok=True)
 
     cases: list[CaseResult] = []
-    for separation in args.cfo_separations_hz:
-        target_a = -separation / 2.0
-        target_b = separation / 2.0
-        shifted_a = frequency_shift(source_a, args.source_a_cfo_hz, target_a, args.rate, 1.0)
-        for near_far in args.near_far_db:
-            shifted_b = frequency_shift(
-                source_b, args.source_b_cfo_hz, target_b, args.rate,
-                10.0 ** (-near_far / 20.0),
+    with tempfile.TemporaryDirectory(prefix="lrfhss-adversarial-") as scratch_directory:
+        extractor = ReceiverExtractor(args.receiver, Path(scratch_directory), settings)
+        for separation in args.cfo_separations_hz:
+            target_a = -separation / 2.0
+            target_b = separation / 2.0
+            shifted_a = frequency_shift(
+                source_a, args.source_a_cfo_hz, target_a, args.rate, 1.0,
             )
-            for overlap in args.overlaps:
-                started = time.perf_counter()
-                b_start = overlap_start(overlap, source_a.size)
-                total = max(source_a.size, b_start + source_b.size)
-                placed_a = place(shifted_a, 0, total)
-                placed_b = place(shifted_b, b_start, total)
-                mixture = placed_a + placed_b
-                expected_a = extract_peaks(placed_a, settings, 1)
-                expected_b = extract_peaks(placed_b, settings, 1)
-                shared = extract_peaks(mixture, settings, args.maximum_peaks_per_frame)
-                baseline = extract_peaks(mixture, settings, 1)
-                case_id = f"case-{len(cases):04d}"
-                retained: str | None = None
-                if args.retain_iq_dir:
-                    retained_path = args.retain_iq_dir / f"{case_id}.cf32"
-                    np.asarray(mixture, dtype="<c8").tofile(retained_path)
-                    retained = str(retained_path)
-                cases.append(CaseResult(
-                    case_id=case_id,
-                    coordinates=Coordinates(float(separation), float(near_far), overlap),
-                    target_a_cfo_hz=target_a,
-                    target_b_cfo_hz=target_b,
-                    b_start_sample=b_start,
-                    mixture_sample_count=total,
-                    sample_overlap_count=max(0, source_a.size - b_start),
-                    analysis_elapsed_sec=time.perf_counter() - started,
-                    working_iq_bytes=placed_a.nbytes + placed_b.nbytes + mixture.nbytes,
-                    retained_iq=retained,
-                    candidate_metrics=candidate_metrics(expected_a, expected_b, shared, settings),
-                    single_max_baseline=candidate_metrics(expected_a, expected_b, baseline, settings),
-                    phy_metrics=PhyMetrics(),
-                ))
+            for near_far in args.near_far_db:
+                shifted_b = frequency_shift(
+                    source_b, args.source_b_cfo_hz, target_b, args.rate,
+                    10.0 ** (-near_far / 20.0),
+                )
+                for overlap in args.overlaps:
+                    started = time.perf_counter()
+                    b_start = overlap_start(overlap, source_a.size)
+                    total = max(source_a.size, b_start + source_b.size)
+                    placed_a = place(shifted_a, 0, total)
+                    placed_b = place(shifted_b, b_start, total)
+                    mixture = placed_a + placed_b
+                    expected_a = extract_peaks(placed_a, settings, 1)
+                    expected_b = extract_peaks(placed_b, settings, 1)
+                    case_id = f"case-{len(cases):04d}"
+                    shared, baseline = extractor.extract(mixture, case_id)
+                    retained: str | None = None
+                    if args.retain_iq_dir:
+                        retained_path = args.retain_iq_dir / f"{case_id}.cf32"
+                        np.asarray(mixture, dtype="<c8").tofile(retained_path)
+                        retained = str(retained_path)
+                    cases.append(CaseResult(
+                        case_id=case_id,
+                        coordinates=Coordinates(float(separation), float(near_far), overlap),
+                        target_a_cfo_hz=target_a,
+                        target_b_cfo_hz=target_b,
+                        b_start_sample=b_start,
+                        mixture_sample_count=total,
+                        sample_overlap_count=max(0, source_a.size - b_start),
+                        analysis_elapsed_sec=time.perf_counter() - started,
+                        working_iq_bytes=placed_a.nbytes + placed_b.nbytes + mixture.nbytes,
+                        retained_iq=retained,
+                        candidate_metrics=candidate_metrics(
+                            expected_a, expected_b, shared, settings,
+                        ),
+                        single_max_baseline=candidate_metrics(
+                            expected_a, expected_b, baseline, settings,
+                        ),
+                        phy_metrics=PhyMetrics(),
+                    ))
 
     report = {
         "schema": "lrfhss-adversarial-mixture-v1",
@@ -387,7 +470,12 @@ def main() -> int:
             "FEC, and application recovery are not run and remain null."
         ),
         "near_far_direction": "source_a_strong_source_b_attenuated",
-        "detector": asdict(settings),
+        "detector": {
+            **asdict(settings),
+            "implementation": "lrfhss_rx",
+            "receiver_path": str(args.receiver),
+            "receiver_sha256": sha256_file(args.receiver),
+        },
         "cases": [asdict(case) for case in cases],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -129,8 +129,10 @@ the receiver not fabricate two user assignments.
 
 `scripts/adversarial_mixture.py` consumes two declared isolated waveform slices. It
 normalizes their declared source CFOs to target residuals, applies relative power and
-time placement, and evaluates both the single-max baseline and unresolved multi-peak
-candidate generation. The default matrix is 135 cases:
+time placement, then invokes the declared `lrfhss_rx` binary for both the single-max
+baseline and unresolved multi-peak candidate generation. The isolated-source
+expectation remains an independent NumPy reference. The report records the receiver
+binary path and SHA-256. The default matrix is 135 cases:
 
 - CFO separation: 3000, 2500, 2000, 1500, 1000, 750, 500, 250, and 0 Hz;
 - B relative attenuation: 0, 3, 6, 10, and 15 dB;
@@ -140,17 +142,20 @@ Swap the two source arguments for the opposite near-far direction. `--retain-iq-
 optionally preserves every generated mixture; otherwise cases are evaluated in
 memory to avoid multiplying large IQ artifacts.
 
-The harness rejects non-finite coordinates and bounds one run to 1,000 cases,
-1,048,576 FFT points, 64 peaks per frame, 10,000,000 samples per isolated slice,
-and 16 GiB of optional retained mixtures. These are execution-safety limits, not
-measured PHY performance boundaries.
+The harness rejects non-finite coordinates and IQ, and bounds one run to 1,000 cases,
+1,048,576 FFT points, 64 peaks per frame, 10,000,000 samples per isolated slice or
+generated mixture, 4,096 analysis frames, 200,000 candidates, and 16 GiB of optional
+retained mixtures. These are execution-safety limits, not measured PHY performance
+boundaries.
 
-The C++ candidate diagnostic path separately caps one file at 10,000,000 complex
-samples, 4,096 analysis frames, 200,000 unresolved candidates, and 128 MiB of
-JSONL. It rejects non-finite IQ before FFT processing or output creation.
+The C++ candidate diagnostic path separately caps the opened input stream at
+10,000,000 complex samples, 4,096 analysis frames, 200,000 unresolved candidates,
+and 128 MiB of JSONL. It rejects non-finite IQ before FFT processing or output
+creation.
 
 ```bash
 python3 scripts/adversarial_mixture.py isolated-a.cf32 isolated-b.cf32 \
+  --receiver ./build/lrfhss_rx \
   --output matrix.json --source-provenance real-lr1121 \
   --rate 2.5e6 --duration-sec 3.2 \
   --source-a-start-sec 0 --source-b-start-sec 0 \

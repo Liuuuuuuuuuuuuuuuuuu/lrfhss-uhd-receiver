@@ -40,6 +40,7 @@ class AdversarialMixtureTest(unittest.TestCase):
                 [
                     sys.executable, str(SCRIPT), str(path_a), str(path_b),
                     "--output", str(output), "--source-provenance", "synthetic-test",
+                    "--receiver", str(RECEIVER),
                     "--rate", str(rate), "--duration-sec", "1",
                     "--source-a-cfo-hz", "300",
                     "--source-b-cfo-hz", "300", "--nfft", "256", "--hop", "128",
@@ -53,6 +54,8 @@ class AdversarialMixtureTest(unittest.TestCase):
             report = json.loads(output.read_text(encoding="utf-8"))
 
         self.assertEqual(report["schema"], "lrfhss-adversarial-mixture-v1")
+        self.assertEqual(report["detector"]["implementation"], "lrfhss_rx")
+        self.assertEqual(len(report["detector"]["receiver_sha256"]), 64)
         self.assertEqual(len(report["cases"]), 135)
         self.assertEqual(
             {case["coordinates"]["cfo_separation_hz"] for case in report["cases"]},
@@ -145,6 +148,7 @@ class AdversarialMixtureTest(unittest.TestCase):
                         sys.executable, str(SCRIPT), str(source), str(source),
                         "--output", str(root / "matrix.json"),
                         "--source-provenance", "synthetic-test",
+                        "--receiver", str(RECEIVER),
                         "--duration-sec", "1", *extra,
                     ],
                     check=False,
@@ -153,6 +157,40 @@ class AdversarialMixtureTest(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected_error, result.stderr)
+
+            with (root / "many-frames.cf32").open("wb") as destination:
+                destination.truncate(4098 * np.dtype("<c8").itemsize)
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT), str(root / "many-frames.cf32"),
+                    str(root / "many-frames.cf32"), "--output", str(root / "matrix.json"),
+                    "--source-provenance", "synthetic-test", "--receiver", str(RECEIVER),
+                    "--rate", "4098", "--duration-sec", "1", "--nfft", "2", "--hop", "1",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("analysis exceeds 4096 frames", result.stderr)
+
+            nonfinite = root / "python-nonfinite.cf32"
+            np.full(4, complex(float("nan"), 0), dtype="<c8").tofile(nonfinite)
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT), str(nonfinite), str(nonfinite),
+                    "--output", str(root / "matrix.json"),
+                    "--source-provenance", "synthetic-test", "--receiver", str(RECEIVER),
+                    "--rate", "4", "--duration-sec", "1", "--nfft", "2", "--hop", "2",
+                    "--cfo-separations-hz", "0", "--near-far-db", "0", "--overlaps", "full",
+                    "--minimum-peak-separation-hz", "1", "--match-tolerance-hz", "1",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("non-finite IQ", result.stderr)
 
     def test_candidate_cli_rejects_nonfinite_iq_and_oversized_capture(self) -> None:
         if not RECEIVER.is_file():
@@ -182,7 +220,21 @@ class AdversarialMixtureTest(unittest.TestCase):
                 text=True,
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("candidate input exceeds", result.stderr)
+            self.assertIn("IQ file exceeds sample limit", result.stderr)
+            self.assertFalse(output.exists())
+
+            result = subprocess.run(
+                [
+                    str(RECEIVER), "--file", str(nonfinite),
+                    "--candidate-jsonl", str(output),
+                    "--candidate-nfft", "1048577",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("candidate FFT/step configuration is invalid", result.stderr)
             self.assertFalse(output.exists())
 
 

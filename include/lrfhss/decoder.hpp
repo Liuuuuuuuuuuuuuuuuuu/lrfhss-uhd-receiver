@@ -3,6 +3,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -165,11 +166,14 @@ struct SpectralCandidate {
 };
 
 inline constexpr std::size_t kMaximumSpectralPeaksPerFrame = 64;
+inline constexpr std::size_t kMaximumSpectralCandidateNfft = 1'048'576;
 inline constexpr std::size_t kMaximumSpectralCandidateInputSamples = 10'000'000;
 inline constexpr std::size_t kMaximumSpectralCandidateFrames = 4096;
 inline constexpr std::size_t kMaximumSpectralCandidates = 200'000;
 
-std::vector<Sample> read_cf32_le(const std::string& path);
+std::vector<Sample> read_cf32_le(
+    const std::string& path,
+    std::size_t maximum_samples = std::numeric_limits<std::size_t>::max());
 void write_cf32_le(const std::string& path, const std::vector<Sample>& samples);
 DecodeResult decode(const std::vector<Sample>& iq, const Config& cfg = {});
 std::vector<SpectralCandidate> extract_spectral_candidates(

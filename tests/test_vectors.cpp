@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -220,6 +221,19 @@ int main() {
             frame_limit_rejected = true;
         }
         require(frame_limit_rejected, "unbounded spectral frame request was accepted");
+
+        const auto bounded_iq_path = std::filesystem::temp_directory_path() /
+            ("lrfhss-bounded-read-" + std::to_string(
+                reinterpret_cast<std::uintptr_t>(&too_many_frames)) + ".cf32");
+        lrfhss::write_cf32_le(bounded_iq_path.string(), std::vector<lrfhss::Sample>(3));
+        bool bounded_read_rejected = false;
+        try {
+            static_cast<void>(lrfhss::read_cf32_le(bounded_iq_path.string(), 2));
+        } catch (const std::runtime_error&) {
+            bounded_read_rejected = true;
+        }
+        std::filesystem::remove(bounded_iq_path);
+        require(bounded_read_rejected, "opened IQ stream ignored the sample limit");
 
         std::vector<int> header_data;
         append(header_data, 32, 8);  // payload length

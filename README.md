@@ -846,7 +846,7 @@ Unit tests 覆蓋：
 | <code>scripts/separate_cfo_lattices.py</code> | 依 fixed-control 或 blind-discovered CFO lattice 與時頻持續性，產生兩條匿名可重播衍生 IQ |
 | <code>scripts/analyze_hop_collisions.py</code> | 從 validated per-hop trajectory 分離統計 packet、hop-time、nominal-grid 與 modeled-RF proximity |
 | <code>scripts/apply_iq_impairment.py</code> | cf32 CFO / Doppler / acceleration / AWGN 可重現注入與 hashes |
-| <code>scripts/adversarial_mixture.py</code> | isolated IQ 的 135 點 CFO × near-far × overlap mixture 與 candidate-stage machine-readable metrics |
+| <code>scripts/adversarial_mixture.py</code> | isolated IQ 的 135 點 CFO × near-far × overlap mixture；透過指定的 <code>lrfhss_rx</code> 產生 shared/single-max candidate metrics，並記錄 binary SHA-256 |
 | <code>scripts/run_awgn_sweep.py</code> | bounded multi-seed replay、failure-stage classification 與 Wilson intervals |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |
 | <code>scripts/replay_crc_aided_failures.sh</code> | retained reject IQ 的 primary/list A/B regression |

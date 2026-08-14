@@ -42,7 +42,10 @@
         "minimum_score_db",
         "maximum_peaks_per_frame",
         "minimum_peak_separation_hz",
-        "match_tolerance_hz"
+        "match_tolerance_hz",
+        "implementation",
+        "receiver_path",
+        "receiver_sha256"
       ],
       "properties": {
         "sample_rate_hz": {"type": "number", "exclusiveMinimum": 0},
@@ -51,7 +54,10 @@
         "minimum_score_db": {"type": "number"},
         "maximum_peaks_per_frame": {"type": "integer", "minimum": 1, "maximum": 64},
         "minimum_peak_separation_hz": {"type": "number", "minimum": 0},
-        "match_tolerance_hz": {"type": "number", "minimum": 0}
+        "match_tolerance_hz": {"type": "number", "minimum": 0},
+        "implementation": {"const": "lrfhss_rx"},
+        "receiver_path": {"type": "string", "minLength": 1},
+        "receiver_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
       }
     },
     "cases": {

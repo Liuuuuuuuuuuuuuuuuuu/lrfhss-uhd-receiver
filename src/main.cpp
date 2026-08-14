@@ -52,6 +52,7 @@ struct Options {
     std::string failure_dir;
     std::string save_first_valid;
     std::string candidate_jsonl;
+    std::string candidate_baseline_jsonl;
     bool uhd = false;
     bool stream = false;
     bool fixed_windows = false;
@@ -74,6 +75,8 @@ struct Options {
     int payload_timing_list_size = 3;
     std::size_t maximum_peaks_per_frame = 4;
     double minimum_peak_separation_hz = 150.0;
+    std::size_t candidate_nfft = 32768;
+    std::size_t candidate_step = 8192;
     std::size_t channel = 0;
     std::size_t queue_depth = 3;
 };
@@ -95,6 +98,8 @@ void usage(const char* executable) {
         << " --file shared.cf32 --candidate-jsonl candidates.jsonl\n"
         << "          [--maximum-peaks-per-frame 4 (1..64)]"
         << " [--minimum-peak-separation-hz 150]\n"
+        << "          [--candidate-nfft 32768] [--candidate-step 8192]"
+        << " [--candidate-baseline-jsonl baseline.jsonl]\n"
         << "          [--fixed-windows --window 3.5 --step 1.5]\n"
         << "          [--failure-dir failed_iq] [--queue-depth 3]\n\n"
         << "          [--save-first-valid baseline.cf32]\n\n"
@@ -115,6 +120,9 @@ Options parse(int argc, char** argv) {
         else if (arg == "--failure-dir") options.failure_dir = value(i);
         else if (arg == "--save-first-valid") options.save_first_valid = value(i);
         else if (arg == "--candidate-jsonl") options.candidate_jsonl = value(i);
+        else if (arg == "--candidate-baseline-jsonl") {
+            options.candidate_baseline_jsonl = value(i);
+        }
         else if (arg == "--uhd") options.uhd = true;
         else if (arg == "--stream") options.stream = true;
         else if (arg == "--fixed-windows") options.fixed_windows = true;
@@ -146,6 +154,12 @@ Options parse(int argc, char** argv) {
         else if (arg == "--minimum-peak-separation-hz") {
             options.minimum_peak_separation_hz = std::stod(value(i));
         }
+        else if (arg == "--candidate-nfft") {
+            options.candidate_nfft = parse_size(value(i), "--candidate-nfft");
+        }
+        else if (arg == "--candidate-step") {
+            options.candidate_step = parse_size(value(i), "--candidate-step");
+        }
         else if (arg == "--queue-depth") options.queue_depth = std::stoul(value(i));
         else if (arg == "--help" || arg == "-h") { usage(argv[0]); std::exit(0); }
         else throw std::runtime_error("unknown option: " + arg);
@@ -172,6 +186,18 @@ Options parse(int argc, char** argv) {
     }
     if (!options.candidate_jsonl.empty() && (options.stream || options.file.empty())) {
         throw std::runtime_error("--candidate-jsonl requires --file without --stream");
+    }
+    if (!options.candidate_baseline_jsonl.empty() &&
+        (options.candidate_jsonl.empty() ||
+         options.candidate_baseline_jsonl == options.candidate_jsonl)) {
+        throw std::runtime_error(
+            "--candidate-baseline-jsonl requires a distinct --candidate-jsonl path");
+    }
+    if (options.candidate_nfft < 2 ||
+        options.candidate_nfft > lrfhss::kMaximumSpectralCandidateNfft ||
+        options.candidate_step == 0 ||
+        options.candidate_step > options.candidate_nfft) {
+        throw std::runtime_error("candidate FFT/step configuration is invalid");
     }
     if (options.packetizer_end_silence_sec <= 0.0) {
         throw std::runtime_error("--packetizer-end-silence must be positive");
@@ -850,6 +876,10 @@ int main(int argc, char** argv) {
         config.center_frequency = options.frequency;
         config.payload_timing_list_size = options.payload_timing_list_size;
         config.detector_score_db = options.detector_score_db;
+        if (!options.candidate_jsonl.empty()) {
+            config.detector_nfft = options.candidate_nfft;
+            config.detector_step = options.candidate_step;
+        }
         config.sync_word = options.phy_profile == "rp002" ? 0x2C0F7995U : 0x12AD101BU;
 
         if (options.stream) {
@@ -866,15 +896,10 @@ int main(int argc, char** argv) {
             ++iteration;
             std::vector<lrfhss::Sample> samples;
             if (!options.file.empty()) {
-                if (!options.candidate_jsonl.empty()) {
-                    const auto bytes = std::filesystem::file_size(options.file);
-                    constexpr std::uintmax_t bytes_per_sample = 2 * sizeof(float);
-                    if (bytes > lrfhss::kMaximumSpectralCandidateInputSamples *
-                                    bytes_per_sample) {
-                        throw std::runtime_error("candidate input exceeds 10,000,000 samples");
-                    }
-                }
-                samples = lrfhss::read_cf32_le(options.file);
+                samples = lrfhss::read_cf32_le(
+                    options.file, options.candidate_jsonl.empty()
+                                      ? std::numeric_limits<std::size_t>::max()
+                                      : lrfhss::kMaximumSpectralCandidateInputSamples);
             } else {
 #ifdef LRFHSS_HAVE_UHD
                 lrfhss::UhdCaptureConfig capture;
@@ -897,8 +922,19 @@ int main(int argc, char** argv) {
                 const auto candidates = lrfhss::extract_spectral_candidates(
                     samples, config, options.maximum_peaks_per_frame,
                     options.minimum_peak_separation_hz);
+                const auto baseline = options.candidate_baseline_jsonl.empty()
+                                          ? std::vector<lrfhss::SpectralCandidate>{}
+                                          : lrfhss::extract_spectral_candidates(
+                                                samples, config, 1,
+                                                options.minimum_peak_separation_hz);
                 write_candidates(options.candidate_jsonl, candidates, config, options,
                                  samples.size());
+                if (!options.candidate_baseline_jsonl.empty()) {
+                    auto baseline_options = options;
+                    baseline_options.maximum_peaks_per_frame = 1;
+                    write_candidates(options.candidate_baseline_jsonl, baseline, config,
+                                     baseline_options, samples.size());
+                }
                 return 0;
             }
             try {

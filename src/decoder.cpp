@@ -1017,12 +1017,16 @@ HopSequenceCheck verify_hops(const std::vector<Hop>& hops, const Header& header,
 
 } // namespace
 
-std::vector<Sample> read_cf32_le(const std::string& path) {
+std::vector<Sample> read_cf32_le(const std::string& path, std::size_t maximum_samples) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) throw std::runtime_error("cannot open IQ file: " + path);
     const auto bytes = file.tellg();
     if (bytes < 0 || bytes % static_cast<std::streamoff>(2 * sizeof(float)) != 0) {
         throw std::runtime_error("IQ file is not interleaved float32 I/Q");
+    }
+    constexpr auto bytes_per_sample = static_cast<std::streamoff>(2 * sizeof(float));
+    if (static_cast<std::uintmax_t>(bytes / bytes_per_sample) > maximum_samples) {
+        throw std::runtime_error("IQ file exceeds sample limit");
     }
     file.seekg(0);
     std::vector<float> raw(static_cast<std::size_t>(bytes) / sizeof(float));
@@ -1037,7 +1041,8 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
     const std::vector<Sample>& iq, const Config& cfg,
     std::size_t maximum_peaks_per_frame, double minimum_peak_separation_hz) {
     const auto nfft = cfg.detector_nfft;
-    if (nfft < 2 || cfg.detector_step == 0 || cfg.detector_step > nfft ||
+    if (nfft < 2 || nfft > kMaximumSpectralCandidateNfft ||
+        cfg.detector_step == 0 || cfg.detector_step > nfft ||
         !std::isfinite(cfg.sample_rate) || cfg.sample_rate <= 0 ||
         !std::isfinite(cfg.detector_score_db) || iq.size() < nfft) {
         throw std::runtime_error("invalid spectral candidate extractor configuration");
