@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -66,7 +67,13 @@ class EvidenceIntegrityTest(unittest.TestCase):
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            with ready.open(encoding="utf-8") as signal:
+            with os.fdopen(
+                os.open(ready, os.O_RDWR | os.O_NONBLOCK), encoding="utf-8",
+            ) as signal:
+                readable, _, _ = select.select([signal], [], [], 30)
+                self.assertEqual(
+                    readable, [signal], "receiver snapshot did not signal readiness",
+                )
                 self.assertEqual(signal.read(), "ready\n")
             replacement_a.replace(source_a)
             replacement_b.replace(source_b)
@@ -80,6 +87,38 @@ class EvidenceIntegrityTest(unittest.TestCase):
         self.assertEqual(report["sources"]["a"]["sha256"], expected_source_sha)
         self.assertEqual(report["sources"]["b"]["sha256"], expected_source_sha)
         self.assertEqual(report["detector"]["receiver_sha256"], expected_receiver_sha)
+
+    def test_report_hashes_only_the_bounded_consumed_slice(self) -> None:
+        if not RECEIVER.is_file():
+            self.skipTest("lrfhss_rx is not built")
+        consumed = np.asarray([1 + 2j, 3 + 4j, 5 + 6j, 7 + 8j], dtype="<c8")
+        expected_sha = hashlib.sha256(consumed.tobytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "long-source.cf32"
+            output = root / "matrix.json"
+            consumed.tofile(source)
+            with source.open("r+b") as destination:
+                destination.truncate(10_000_001 * np.dtype("<c8").itemsize)
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT), str(source), str(source),
+                    "--output", str(output), "--source-provenance", "synthetic-test",
+                    "--receiver", str(RECEIVER), "--rate", "4", "--duration-sec", "1",
+                    "--nfft", "2", "--hop", "2", "--cfo-separations-hz", "0",
+                    "--near-far-db", "0", "--overlaps", "full",
+                    "--minimum-peak-separation-hz", "1", "--match-tolerance-hz", "1",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(output.read_text(encoding="utf-8"))
+
+        self.assertEqual(report["sources"]["a"]["sha256"], expected_sha)
+        self.assertEqual(report["sources"]["b"]["sha256"], expected_sha)
 
     def test_candidate_cli_rejects_nonfinite_iq_and_oversized_capture(self) -> None:
         if not RECEIVER.is_file():

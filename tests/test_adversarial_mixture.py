@@ -150,6 +150,15 @@ class AdversarialMixtureTest(unittest.TestCase):
                     ],
                     "analysis exceeds 67108864 FFT points",
                 ),
+                (
+                    [
+                        "--rate", "10000000", "--duration-sec", "1",
+                        "--nfft", "16384", "--hop", "2442",
+                        "--cfo-separations-hz", *("1" for _ in range(1000)),
+                        "--near-far-db", "0", "--overlaps", "full",
+                    ],
+                    "matrix analysis exceeds",
+                ),
             )
             for extra, expected_error in cases:
                 result = subprocess.run(

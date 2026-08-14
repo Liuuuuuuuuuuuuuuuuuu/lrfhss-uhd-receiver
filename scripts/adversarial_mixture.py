@@ -29,6 +29,8 @@ MAXIMUM_RETAINED_IQ_BYTES: Final = 16 * 1024**3
 MAXIMUM_FRAMES: Final = 4096
 MAXIMUM_CANDIDATES: Final = 200_000
 MAXIMUM_FFT_POINTS: Final = 67_108_864
+FFT_EXTRACTIONS_PER_CASE: Final = 4
+MAXIMUM_MATRIX_FFT_POINTS: Final = 36_238_786_560
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,11 +167,9 @@ def read_slice(path: Path, start_sec: float, duration_sec: float,
             raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
                 f"requested slice is outside {path}"
             )
-        digest = hashlib.sha256()
-        while chunk := source.read(1024 * 1024):
-            digest.update(chunk)
         source.seek(start * np.dtype("<c8").itemsize)
         raw = source.read(count * np.dtype("<c8").itemsize)
+        digest = hashlib.sha256(raw).hexdigest()
         closed = os.fstat(source.fileno())
     if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns,
         opened.st_ctime_ns) != (closed.st_dev, closed.st_ino, closed.st_size,
@@ -182,7 +182,7 @@ def read_slice(path: Path, start_sec: float, duration_sec: float,
         raise ValueError(  # noqa: GENERIC_ERR_OK - path-specific CLI boundary error.
             f"{path} contains non-finite IQ"
         )
-    return samples, digest.hexdigest()
+    return samples, digest
 
 
 def frequency_shift(samples: NDArray[np.complex64], source_cfo_hz: float,
@@ -399,6 +399,12 @@ def main() -> int:
     if (maximum_mixture_samples >= args.nfft and
             frame_count > MAXIMUM_FFT_POINTS // args.nfft):
         parser.error(f"analysis exceeds {MAXIMUM_FFT_POINTS} FFT points")
+    if (maximum_mixture_samples >= args.nfft and
+            case_count * frame_count * args.nfft * FFT_EXTRACTIONS_PER_CASE
+            > MAXIMUM_MATRIX_FFT_POINTS):
+        parser.error(
+            f"matrix analysis exceeds {MAXIMUM_MATRIX_FFT_POINTS} FFT points"
+        )
     if not args.receiver.is_file():
         parser.error(f"receiver executable does not exist: {args.receiver}")
     if args.retain_iq_dir:
