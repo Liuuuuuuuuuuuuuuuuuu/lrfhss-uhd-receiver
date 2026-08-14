@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+import contextlib
 import hashlib
 import json
 import os
 from pathlib import Path
 import select
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,16 +25,21 @@ class EvidenceIntegrityTest(unittest.TestCase):
             root = Path(directory)
             source = root / "source.cf32"
             receiver = root / "stuck-receiver"
+            child_pid_path = root / "child.pid"
             output = root / "matrix.json"
             np.zeros(2, dtype="<c8").tofile(source)
-            receiver.write_text("#!/bin/sh\nwhile :; do :; done\n", encoding="utf-8")
+            receiver.write_text(
+                "#!/bin/sh\nsleep 1000 &\n"
+                f"echo $! > {shlex.quote(str(child_pid_path))}\nwait\n",
+                encoding="utf-8",
+            )
             receiver.chmod(0o700)
 
             result = subprocess.run(
                 [
                     sys.executable, str(SCRIPT), str(source), str(source),
                     "--output", str(output), "--source-provenance", "synthetic-test",
-                    "--receiver", str(receiver), "--receiver-timeout-sec", "0.05",
+                    "--receiver", str(receiver), "--receiver-timeout-sec", "0.5",
                     "--rate", "2", "--duration-sec", "1", "--nfft", "2", "--hop", "2",
                     "--cfo-separations-hz", "0", "--near-far-db", "0", "--overlaps", "full",
                     "--minimum-peak-separation-hz", "1", "--match-tolerance-hz", "1",
@@ -45,6 +53,13 @@ class EvidenceIntegrityTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("receiver candidate extraction timed out", result.stderr)
             self.assertFalse(output.exists())
+            child_pid = int(child_pid_path.read_text(encoding="utf-8"))
+            try:
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child_pid, 0)
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(child_pid, signal.SIGKILL)
 
     def test_report_hashes_exact_consumed_source_and_receiver_snapshots(self) -> None:
         rate = 1024.0

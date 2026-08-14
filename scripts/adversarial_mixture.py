@@ -2,6 +2,7 @@
 # noqa: SIZE_OK - one executable keeps mixture coordinates and evidence accounting together.
 
 import argparse
+import contextlib
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -9,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -124,20 +126,24 @@ class ReceiverExtractor:
             "--candidate-step", str(self.settings.hop),
         ]
         try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                start_new_session=True,
+            )
             try:
-                completed = subprocess.run(
-                    command, check=False, capture_output=True, text=True,
-                    timeout=self.timeout_sec,
-                )
+                _, stderr = process.communicate(timeout=self.timeout_sec)
             except subprocess.TimeoutExpired as error:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
                 raise RuntimeError(  # noqa: GENERIC_ERR_OK - CLI boundary context.
                     f"receiver candidate extraction timed out after {self.timeout_sec:g} "
                     f"seconds for {name}"
                 ) from error
-            if completed.returncode != 0:
+            if process.returncode != 0:
                 raise RuntimeError(  # noqa: GENERIC_ERR_OK - receiver stderr is boundary context.
                     f"receiver candidate extraction failed for {name}: "
-                    f"{completed.stderr.strip()}"
+                    f"{stderr.strip()}"
                 )
             return self._read(shared_path), self._read(baseline_path)
         finally:
