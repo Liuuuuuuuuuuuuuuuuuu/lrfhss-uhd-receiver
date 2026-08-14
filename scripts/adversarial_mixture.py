@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+
+import argparse
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+from pathlib import Path
+import time
+from typing import Literal
+
+import numpy as np
+from numpy.typing import NDArray
+
+from discover_cfo_lattices import select_frame_peaks
+
+
+Overlap = Literal["no", "partial", "full"]
+
+
+@dataclass(frozen=True, slots=True)
+class DetectorSettings:
+    sample_rate_hz: float
+    nfft: int
+    hop: int
+    minimum_score_db: float
+    maximum_peaks_per_frame: int
+    minimum_peak_separation_hz: float
+    match_tolerance_hz: float
+
+
+@dataclass(frozen=True, slots=True)
+class Peak:
+    frame_index: int
+    frequency_hz: float
+    score_db: float
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateMetrics:
+    candidate_count: int
+    source_a_isolated_candidate_count: int
+    source_b_isolated_candidate_count: int
+    expected_source_candidate_count: int
+    matched_source_candidate_count: int
+    missed_source_candidate_count: int
+    false_candidate_count: int
+    collision_frame_count: int
+    collision_observation_count: int
+    user_count_error_frame_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Coordinates:
+    cfo_separation_hz: float
+    near_far_db: float
+    overlap: Overlap
+
+
+@dataclass(frozen=True, slots=True)
+class PhyMetrics:
+    header_recovery: None = None
+    payload_recovery: None = None
+    association_error: None = None
+    reason: str = "candidate_extraction_only"
+
+
+@dataclass(frozen=True, slots=True)
+class CaseResult:
+    case_id: str
+    coordinates: Coordinates
+    target_a_cfo_hz: float
+    target_b_cfo_hz: float
+    b_start_sample: int
+    mixture_sample_count: int
+    sample_overlap_count: int
+    analysis_elapsed_sec: float
+    working_iq_bytes: int
+    retained_iq: str | None
+    candidate_metrics: CandidateMetrics
+    single_max_baseline: CandidateMetrics
+    phy_metrics: PhyMetrics
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_slice(path: Path, start_sec: float, duration_sec: float,
+               sample_rate: float) -> NDArray[np.complex64]:
+    if path.stat().st_size % np.dtype("<c8").itemsize:
+        raise ValueError(f"{path} is not interleaved little-endian complex float32 IQ")
+    total = path.stat().st_size // np.dtype("<c8").itemsize
+    start = round(start_sec * sample_rate)
+    count = round(duration_sec * sample_rate)
+    if start < 0 or count <= 0 or start + count > total:
+        raise ValueError(f"requested slice is outside {path}")
+    source = np.memmap(path, mode="r", dtype="<c8", shape=(total,))
+    return np.asarray(source[start : start + count], dtype=np.complex64).copy()
+
+
+def frequency_shift(samples: NDArray[np.complex64], source_cfo_hz: float,
+                    target_cfo_hz: float, sample_rate: float,
+                    amplitude: float) -> NDArray[np.complex64]:
+    index = np.arange(samples.size, dtype=np.float64)
+    rotation = np.exp(2j * np.pi * (target_cfo_hz - source_cfo_hz) * index / sample_rate)
+    return np.asarray(amplitude * samples * rotation, dtype=np.complex64)
+
+
+def overlap_start(overlap: Overlap, sample_count: int) -> int:
+    return {"no": sample_count, "partial": sample_count // 2, "full": 0}[overlap]
+
+
+def place(samples: NDArray[np.complex64], start: int,
+          total: int) -> NDArray[np.complex64]:
+    output = np.zeros(total, dtype=np.complex64)
+    output[start : start + samples.size] = samples
+    return output
+
+
+def extract_peaks(samples: NDArray[np.complex64], settings: DetectorSettings,
+                  maximum_peaks: int) -> list[Peak]:
+    window = np.hanning(settings.nfft).astype(np.float64)
+    frequencies = np.fft.fftfreq(settings.nfft, d=1.0 / settings.sample_rate_hz)
+    if samples.size < settings.nfft:
+        return []
+    frame_count = 1 + (samples.size - settings.nfft) // settings.hop
+    peaks: list[Peak] = []
+    for frame_index in range(frame_count):
+        start = frame_index * settings.hop
+        spectrum = np.fft.fft(samples[start : start + settings.nfft] * window)
+        power = np.square(np.abs(spectrum))
+        selected = select_frame_peaks(
+            power, frequencies, settings.minimum_score_db, maximum_peaks,
+            settings.minimum_peak_separation_hz, settings.sample_rate_hz,
+        )
+        peaks.extend(Peak(frame_index, frequency, score) for frequency, score in selected)
+    return peaks
+
+
+def circular_distance(first: float, second: float, sample_rate: float) -> float:
+    distance = abs(first - second)
+    return min(distance, sample_rate - distance)
+
+
+def candidate_metrics(expected_a: list[Peak], expected_b: list[Peak],
+                      detected: list[Peak], settings: DetectorSettings) -> CandidateMetrics:
+    by_frame_a = {peak.frame_index: peak for peak in expected_a}
+    by_frame_b = {peak.frame_index: peak for peak in expected_b}
+    by_frame_detected: dict[int, list[Peak]] = {}
+    for peak in detected:
+        by_frame_detected.setdefault(peak.frame_index, []).append(peak)
+
+    expected_count = 0
+    matched_count = 0
+    missed_count = 0
+    false_count = 0
+    collision_frames = 0
+    collision_observations = 0
+    user_count_errors = 0
+    frames = set(by_frame_a) | set(by_frame_b) | set(by_frame_detected)
+    for frame in frames:
+        source_peaks = [peak for peak in (by_frame_a.get(frame), by_frame_b.get(frame)) if peak]
+        observed = by_frame_detected.get(frame, [])
+        if len(source_peaks) == 2 and circular_distance(
+            source_peaks[0].frequency_hz, source_peaks[1].frequency_hz,
+            settings.sample_rate_hz,
+        ) <= settings.match_tolerance_hz:
+            collision_frames += 1
+            collision_observations += int(any(
+                circular_distance(peak.frequency_hz, source_peaks[0].frequency_hz,
+                                  settings.sample_rate_hz) <= settings.match_tolerance_hz
+                for peak in observed
+            ))
+            continue
+
+        expected_count += len(source_peaks)
+        unused = set(range(len(observed)))
+        frame_matched = 0
+        for source_peak in sorted(source_peaks, key=lambda peak: peak.score_db, reverse=True):
+            matches = [
+                index for index in unused
+                if circular_distance(observed[index].frequency_hz, source_peak.frequency_hz,
+                                     settings.sample_rate_hz) <= settings.match_tolerance_hz
+            ]
+            if matches:
+                best = min(matches, key=lambda index: circular_distance(
+                    observed[index].frequency_hz, source_peak.frequency_hz,
+                    settings.sample_rate_hz,
+                ))
+                unused.remove(best)
+                matched_count += 1
+                frame_matched += 1
+            else:
+                missed_count += 1
+        false_count += len(unused)
+        user_count_errors += int(frame_matched != len(source_peaks))
+
+    return CandidateMetrics(
+        candidate_count=len(detected),
+        source_a_isolated_candidate_count=len(expected_a),
+        source_b_isolated_candidate_count=len(expected_b),
+        expected_source_candidate_count=expected_count,
+        matched_source_candidate_count=matched_count,
+        missed_source_candidate_count=missed_count,
+        false_candidate_count=false_count,
+        collision_frame_count=collision_frames,
+        collision_observation_count=collision_observations,
+        user_count_error_frame_count=user_count_errors,
+    )
+
+
+def parse_overlap(value: str) -> Overlap:
+    match value:
+        case "no" | "partial" | "full":
+            return value
+        case _:
+            raise argparse.ArgumentTypeError("overlap must be no, partial, or full")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source_a", type=Path)
+    parser.add_argument("source_b", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--source-provenance", choices=("real-lr1121", "synthetic-test", "unknown"),
+        required=True,
+    )
+    parser.add_argument("--rate", type=float, default=2.5e6)
+    parser.add_argument("--source-a-start-sec", type=float, default=0.0)
+    parser.add_argument("--source-b-start-sec", type=float, default=0.0)
+    parser.add_argument("--duration-sec", type=float, required=True)
+    parser.add_argument("--source-a-cfo-hz", type=float, default=0.0)
+    parser.add_argument("--source-b-cfo-hz", type=float, default=0.0)
+    parser.add_argument(
+        "--cfo-separations-hz", type=float, nargs="+",
+        default=(3000, 2500, 2000, 1500, 1000, 750, 500, 250, 0),
+    )
+    parser.add_argument("--near-far-db", type=float, nargs="+", default=(0, 3, 6, 10, 15))
+    parser.add_argument(
+        "--overlaps", type=parse_overlap, nargs="+", default=("no", "partial", "full"),
+    )
+    parser.add_argument("--nfft", type=int, default=32768)
+    parser.add_argument("--hop", type=int, default=8192)
+    parser.add_argument("--minimum-score-db", type=float, default=35.0)
+    parser.add_argument("--maximum-peaks-per-frame", type=int, default=4)
+    parser.add_argument("--minimum-peak-separation-hz", type=float, default=150.0)
+    parser.add_argument("--match-tolerance-hz", type=float, default=150.0)
+    parser.add_argument("--retain-iq-dir", type=Path)
+    args = parser.parse_args()
+
+    if args.rate <= 0 or args.duration_sec <= 0 or args.nfft <= 1 or args.hop <= 0:
+        parser.error("rate, duration, nfft, and hop must be positive")
+    if args.hop > args.nfft or args.maximum_peaks_per_frame <= 0:
+        parser.error("hop/peak configuration is invalid")
+    if args.minimum_peak_separation_hz < 0 or args.match_tolerance_hz < 0:
+        parser.error("frequency tolerances must be non-negative")
+    if any(value < 0 for value in [*args.cfo_separations_hz, *args.near_far_db]):
+        parser.error("CFO separation and near-far coordinates must be non-negative")
+
+    source_a = read_slice(args.source_a, args.source_a_start_sec, args.duration_sec, args.rate)
+    source_b = read_slice(args.source_b, args.source_b_start_sec, args.duration_sec, args.rate)
+    settings = DetectorSettings(
+        args.rate, args.nfft, args.hop, args.minimum_score_db,
+        args.maximum_peaks_per_frame, args.minimum_peak_separation_hz,
+        args.match_tolerance_hz,
+    )
+    if args.retain_iq_dir:
+        args.retain_iq_dir.mkdir(parents=True, exist_ok=True)
+
+    cases: list[CaseResult] = []
+    for separation in args.cfo_separations_hz:
+        target_a = -separation / 2.0
+        target_b = separation / 2.0
+        shifted_a = frequency_shift(source_a, args.source_a_cfo_hz, target_a, args.rate, 1.0)
+        for near_far in args.near_far_db:
+            shifted_b = frequency_shift(
+                source_b, args.source_b_cfo_hz, target_b, args.rate,
+                10.0 ** (-near_far / 20.0),
+            )
+            for overlap in args.overlaps:
+                started = time.perf_counter()
+                b_start = overlap_start(overlap, source_a.size)
+                total = max(source_a.size, b_start + source_b.size)
+                placed_a = place(shifted_a, 0, total)
+                placed_b = place(shifted_b, b_start, total)
+                mixture = placed_a + placed_b
+                expected_a = extract_peaks(placed_a, settings, 1)
+                expected_b = extract_peaks(placed_b, settings, 1)
+                shared = extract_peaks(mixture, settings, args.maximum_peaks_per_frame)
+                baseline = extract_peaks(mixture, settings, 1)
+                case_id = f"case-{len(cases):04d}"
+                retained: str | None = None
+                if args.retain_iq_dir:
+                    retained_path = args.retain_iq_dir / f"{case_id}.cf32"
+                    np.asarray(mixture, dtype="<c8").tofile(retained_path)
+                    retained = str(retained_path)
+                cases.append(CaseResult(
+                    case_id=case_id,
+                    coordinates=Coordinates(float(separation), float(near_far), overlap),
+                    target_a_cfo_hz=target_a,
+                    target_b_cfo_hz=target_b,
+                    b_start_sample=b_start,
+                    mixture_sample_count=total,
+                    sample_overlap_count=max(0, source_a.size - b_start),
+                    analysis_elapsed_sec=time.perf_counter() - started,
+                    working_iq_bytes=placed_a.nbytes + placed_b.nbytes + mixture.nbytes,
+                    retained_iq=retained,
+                    candidate_metrics=candidate_metrics(expected_a, expected_b, shared, settings),
+                    single_max_baseline=candidate_metrics(expected_a, expected_b, baseline, settings),
+                    phy_metrics=PhyMetrics(),
+                ))
+
+    report = {
+        "schema": "lrfhss-adversarial-mixture-v1",
+        "source_provenance": args.source_provenance,
+        "sources": {
+            "a": {"path": str(args.source_a), "sha256": sha256_file(args.source_a),
+                  "declared_cfo_hz": args.source_a_cfo_hz,
+                  "slice_start_sec": args.source_a_start_sec},
+            "b": {"path": str(args.source_b), "sha256": sha256_file(args.source_b),
+                  "declared_cfo_hz": args.source_b_cfo_hz,
+                  "slice_start_sec": args.source_b_start_sec},
+            "slice_duration_sec": args.duration_sec,
+        },
+        "noise_accounting": (
+            "The mixture adds both source recordings and therefore two independent receiver-noise "
+            "realizations; near-far coordinates are relative amplitude transforms, not absolute OTA SNR."
+        ),
+        "candidate_scope": (
+            "Metrics stop at unresolved spectral candidate generation. Header, association, payload, "
+            "FEC, and application recovery are not run and remain null."
+        ),
+        "near_far_direction": "source_a_strong_source_b_attenuated",
+        "detector": asdict(settings),
+        "cases": [asdict(case) for case in cases],
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {len(cases)} adversarial cases to {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

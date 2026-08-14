@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lrfhss:schema:adversarial-mixture:v1",
+  "title": "LR-FHSS adversarial mixture candidate report",
+  "type": "object",
+  "required": [
+    "schema",
+    "source_provenance",
+    "sources",
+    "noise_accounting",
+    "candidate_scope",
+    "near_far_direction",
+    "detector",
+    "cases"
+  ],
+  "properties": {
+    "schema": {"const": "lrfhss-adversarial-mixture-v1"},
+    "source_provenance": {
+      "enum": ["real-lr1121", "synthetic-test", "unknown"]
+    },
+    "sources": {"type": "object"},
+    "noise_accounting": {"type": "string"},
+    "candidate_scope": {"type": "string"},
+    "near_far_direction": {"const": "source_a_strong_source_b_attenuated"},
+    "detector": {
+      "type": "object",
+      "required": [
+        "sample_rate_hz",
+        "nfft",
+        "hop",
+        "minimum_score_db",
+        "maximum_peaks_per_frame",
+        "minimum_peak_separation_hz",
+        "match_tolerance_hz"
+      ]
+    },
+    "cases": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/case"}
+    }
+  },
+  "$defs": {
+    "metrics": {
+      "type": "object",
+      "required": [
+        "candidate_count",
+        "source_a_isolated_candidate_count",
+        "source_b_isolated_candidate_count",
+        "expected_source_candidate_count",
+        "matched_source_candidate_count",
+        "missed_source_candidate_count",
+        "false_candidate_count",
+        "collision_frame_count",
+        "collision_observation_count",
+        "user_count_error_frame_count"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "candidate_count": {"type": "integer", "minimum": 0},
+        "source_a_isolated_candidate_count": {"type": "integer", "minimum": 0},
+        "source_b_isolated_candidate_count": {"type": "integer", "minimum": 0},
+        "expected_source_candidate_count": {"type": "integer", "minimum": 0},
+        "matched_source_candidate_count": {"type": "integer", "minimum": 0},
+        "missed_source_candidate_count": {"type": "integer", "minimum": 0},
+        "false_candidate_count": {"type": "integer", "minimum": 0},
+        "collision_frame_count": {"type": "integer", "minimum": 0},
+        "collision_observation_count": {"type": "integer", "minimum": 0},
+        "user_count_error_frame_count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "case": {
+      "type": "object",
+      "required": [
+        "case_id",
+        "coordinates",
+        "target_a_cfo_hz",
+        "target_b_cfo_hz",
+        "b_start_sample",
+        "mixture_sample_count",
+        "sample_overlap_count",
+        "analysis_elapsed_sec",
+        "working_iq_bytes",
+        "retained_iq",
+        "candidate_metrics",
+        "single_max_baseline",
+        "phy_metrics"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {"type": "string"},
+        "coordinates": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cfo_separation_hz", "near_far_db", "overlap"],
+          "properties": {
+            "cfo_separation_hz": {"type": "number", "minimum": 0},
+            "near_far_db": {"type": "number", "minimum": 0},
+            "overlap": {"enum": ["no", "partial", "full"]}
+          }
+        },
+        "target_a_cfo_hz": {"type": "number"},
+        "target_b_cfo_hz": {"type": "number"},
+        "b_start_sample": {"type": "integer", "minimum": 0},
+        "mixture_sample_count": {"type": "integer", "minimum": 1},
+        "sample_overlap_count": {"type": "integer", "minimum": 0},
+        "analysis_elapsed_sec": {"type": "number", "minimum": 0},
+        "working_iq_bytes": {"type": "integer", "minimum": 1},
+        "retained_iq": {"type": ["string", "null"]},
+        "candidate_metrics": {"$ref": "#/$defs/metrics"},
+        "single_max_baseline": {"$ref": "#/$defs/metrics"},
+        "phy_metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "header_recovery",
+            "payload_recovery",
+            "association_error",
+            "reason"
+          ],
+          "properties": {
+            "header_recovery": {"type": "null"},
+            "payload_recovery": {"type": "null"},
+            "association_error": {"type": "null"},
+            "reason": {"const": "candidate_extraction_only"}
+          }
+        }
+      }
+    }
+  }
+}

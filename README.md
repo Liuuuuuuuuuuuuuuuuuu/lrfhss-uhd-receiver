@@ -1,10 +1,9 @@
-# Blind multi-user LR-FHSS SDR gateway for Direct-to-LEO IoT
+# LR-FHSS SDR receiver research for Direct-to-LEO IoT
 
 這個專案研究如何以 commodity LR1121 transmitters、USRP B210 與可重現的
-C++20 software-defined receiver，在單一 RF input 中盲辨識、追蹤並恢復多個
-非同步 LR-FHSS IoT uplinks。核心目標不是重製既有 decoder，而是建立一個
-collision-aware、Doppler-aware、resource-bounded 的 realtime gateway，並量化
-短暫 LEO visibility window 內真正通過 PHY 與端到端內容驗證的資料量。
+C++20 software-defined receiver，在單一 RF input 中逐步建立盲辨識、追蹤與恢復
+多個非同步 LR-FHSS IoT uplinks 的能力。collision-aware、Doppler-aware、
+resource-bounded realtime gateway 是研究目標，不是目前已完成的通用能力。
 
 目標資料路徑是：
 
@@ -28,6 +27,20 @@ coincidence，實際 CFO 仍讓中心頻率至少相隔 2.595 kHz。下一個研
 shared candidate graph/global association 取代兩份完整 IQ，並建立 0–1 kHz CFO
 separation 的受控碰撞矩陣。研究問題、貢獻邊界與投稿證據規格見
 <code>RESEARCH_DIRECTION.md</code>。
+
+目前證據分級如下：
+
+- **已證明**：real LR1121 → B210 → software bare-PHY decode、Header/Payload
+  FEC/CRC/dewhitening、單使用者 qualification、既有條件式雙使用者 trace，以及
+  已記錄的 Doppler replay 座標。
+- **有條件**：兩個使用者具有持續且足以建立不重疊 CFO masks 的頻率 signature
+  時，本錄音可恢復 20/20。
+- **尚未證明**：任意 blind multi-user gateway、equal-CFO association、
+  same-carrier collision recovery、near-far PHY recovery、持續滿載 realtime、SIC、
+  通用 LEO receiver 或完整 LoRaWAN gateway。
+
+完整 receiver prior、application-truth leakage、single-max/silence/erasure/Header
+acquisition 稽核見 <code>RECEIVER_ASSUMPTION_AUDIT.md</code>。
 
 ### MATLAB reference 的定位
 
@@ -807,6 +820,9 @@ Unit tests 覆蓋：
 - application CRC32C standard check vector。
 - autonomous payload round-trip 與 corruption rejection。
 - non-aligned chunk boundaries 的 spectral burst assembly。
+- aggregate activity 不產生 semantic packet boundary 的 regression。
+- single-max 與 multi-peak simultaneous/near-far candidate regression。
+- 135 點 CFO × near-far × overlap mixture harness regression。
 - Header CRC-8 vector。
 - CR 5/6、2/3、1/3 puncture sizing。
 - payload interleaver permutation。
@@ -830,12 +846,15 @@ Unit tests 覆蓋：
 | <code>scripts/separate_cfo_lattices.py</code> | 依 fixed-control 或 blind-discovered CFO lattice 與時頻持續性，產生兩條匿名可重播衍生 IQ |
 | <code>scripts/analyze_hop_collisions.py</code> | 從 validated per-hop trajectory 分離統計 packet、hop-time、nominal-grid 與 modeled-RF proximity |
 | <code>scripts/apply_iq_impairment.py</code> | cf32 CFO / Doppler / acceleration / AWGN 可重現注入與 hashes |
+| <code>scripts/adversarial_mixture.py</code> | isolated IQ 的 135 點 CFO × near-far × overlap mixture 與 candidate-stage machine-readable metrics |
 | <code>scripts/run_awgn_sweep.py</code> | bounded multi-seed replay、failure-stage classification 與 Wilson intervals |
 | <code>scripts/start_qualification.sh</code> | detached 10k runner |
 | <code>scripts/replay_crc_aided_failures.sh</code> | retained reject IQ 的 primary/list A/B regression |
 | <code>tests/test_vectors.cpp</code> | C++ unit vectors |
 | <code>tests/test_blind_discovery.py</code> | grid folding 與多使用者 residual-mode discovery regression |
 | <code>tests/test_hop_collisions.py</code> | hop interval、nominal collision 與 CFO-separated modeled collision accounting |
+| <code>tests/test_adversarial_mixture.py</code> | 完整 matrix coordinates、single-max loss 與 same-carrier ambiguity regression |
+| <code>RECEIVER_ASSUMPTION_AUDIT.md</code> | receiver priors、hidden assumption、application-truth leakage 與 claim boundaries |
 | <code>RESEARCH_DIRECTION.md</code> | 研究問題、非貢獻邊界、baselines、metrics 與投稿證據階層 |
 | <code>VALIDATION.md</code> | 實測紀錄與已知問題 |
 | <code>validation/</code> | 精簡、可納入 Git 的 validation manifests |
@@ -848,7 +867,7 @@ Unit tests 覆蓋：
 
 - decoder 可用 <code>--phy-profile legacy|rp002</code> 切換 sync，CR/BW/Header count 由 PHY Header 驅動；尚未加入完整 regional channel-plan abstraction。
 - activity packetizer 假設 packet 間存在可觀測 silence，且 closing threshold 必須小於最短 gap；目前最緊實測配對為 60–150 ms gap / 35 ms threshold。可選的 <code>--packetizer-min-rms</code> 能排除低總能量但高 peak/median score 的分離殘留，預設 0 表示不啟用。
-- 已能從一份兩板同時發送 IQ，以 mixture-only 4.5 秒 prefix 盲估兩條 CFO lattice，並在匿名分離後離線恢復兩條 10/10 stream；尚未完成單一共同 candidate graph、realtime STFT path、coincident-CFO／near-far／三使用者以上或一般化 SIC。
+- 已能從一份兩板同時發送 IQ，以 mixture-only 4.5 秒 prefix 盲估兩條 CFO lattice，並在匿名分離後離線恢復兩條 10/10 stream；shared multi-peak candidate pool 已不依賴 CFO identity 或 global silence，但尚未連接 multi-Header/global association、erasure FEC、realtime bounded windows、coincident-CFO recovery／三使用者以上或一般化 SIC。
 - queue depth 是保護 UHD continuity 的 bounded resource；CPU 跟不上時會明確 drop job。
 - hop validator 已擬合整包 common CFO 與線性 Doppler rate；單一 hop 內仍用 fixed-frequency demod，尚無 acceleration 或跨 packet trajectory model。
 - 沒有 LoRaWAN MAC、join、keys、MIC、network server 或 gateway forwarder。
