@@ -145,6 +145,10 @@ The harness rejects non-finite coordinates and bounds one run to 1,000 cases,
 and 16 GiB of optional retained mixtures. These are execution-safety limits, not
 measured PHY performance boundaries.
 
+The C++ candidate diagnostic path separately caps one file at 10,000,000 complex
+samples, 4,096 analysis frames, 200,000 unresolved candidates, and 128 MiB of
+JSONL. It rejects non-finite IQ before FFT processing or output creation.
+
 ```bash
 python3 scripts/adversarial_mixture.py isolated-a.cf32 isolated-b.cf32 \
   --output matrix.json --source-provenance real-lr1121 \

@@ -1047,6 +1047,18 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
         !std::isfinite(minimum_peak_separation_hz) || minimum_peak_separation_hz < 0) {
         throw std::runtime_error("invalid spectral candidate limits");
     }
+    if (iq.size() > kMaximumSpectralCandidateInputSamples) {
+        throw std::runtime_error("spectral candidate input exceeds sample limit");
+    }
+    if (!std::all_of(iq.begin(), iq.end(), [](const Sample& sample) {
+            return std::isfinite(sample.real()) && std::isfinite(sample.imag());
+        })) {
+        throw std::runtime_error("spectral candidate input contains non-finite IQ");
+    }
+    const std::size_t frames = 1 + (iq.size() - nfft) / cfg.detector_step;
+    if (frames > kMaximumSpectralCandidateFrames) {
+        throw std::runtime_error("spectral candidate input exceeds frame limit");
+    }
 
     std::vector<float> input(2 * nfft), output(2 * nfft), power(nfft);
     auto plan = fftwf_plan_dft_1d(
@@ -1061,11 +1073,8 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
     std::vector<std::size_t> indices(nfft);
     std::iota(indices.begin(), indices.end(), 0);
     std::vector<SpectralCandidate> candidates;
-    const std::size_t frames = 1 + (iq.size() - nfft) / cfg.detector_step;
-    if (frames > candidates.max_size() / maximum_peaks_per_frame) {
-        throw std::runtime_error("spectral candidate count exceeds addressable memory");
-    }
-    candidates.reserve(frames * maximum_peaks_per_frame);
+    candidates.reserve(std::min(
+        kMaximumSpectralCandidates, frames * maximum_peaks_per_frame));
     const auto candidate_count = std::min(
         nfft, std::max<std::size_t>(128, maximum_peaks_per_frame * 32));
 
@@ -1081,6 +1090,9 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
         for (std::size_t bin = 0; bin < nfft; ++bin) {
             power[bin] = output[2 * bin] * output[2 * bin] +
                          output[2 * bin + 1] * output[2 * bin + 1];
+            if (!std::isfinite(power[bin])) {
+                throw std::runtime_error("spectral candidate FFT produced non-finite power");
+            }
         }
         const float noise = median(power);
         std::partial_sort(
@@ -1094,7 +1106,8 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
         for (std::size_t rank = 0; rank < candidate_count; ++rank) {
             const auto bin = indices[rank];
             const double score = 10.0 * std::log10(
-                (power[bin] + 1e-30F) / (noise + 1e-30F));
+                (static_cast<double>(power[bin]) + 1e-30) /
+                (static_cast<double>(noise) + 1e-30));
             if (score <= cfg.detector_score_db) break;
             const auto signed_bin = bin < nfft / 2
                                         ? static_cast<long long>(bin)
@@ -1109,6 +1122,9 @@ std::vector<SpectralCandidate> extract_spectral_candidates(
                     return distance >= minimum_peak_separation_hz;
                 });
             if (!separated) continue;
+            if (candidates.size() >= kMaximumSpectralCandidates) {
+                throw std::runtime_error("spectral candidate count exceeds limit");
+            }
 
             candidates.push_back({
                 .frame_index = frame,

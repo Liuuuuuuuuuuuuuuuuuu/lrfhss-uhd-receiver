@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import numpy as np
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "adversarial_mixture.py"
+RECEIVER = Path(os.environ.get("LRFHSS_RX", SCRIPT.parents[1] / "build" / "lrfhss_rx"))
 
 
 class AdversarialMixtureTest(unittest.TestCase):
@@ -151,6 +153,37 @@ class AdversarialMixtureTest(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected_error, result.stderr)
+
+    def test_candidate_cli_rejects_nonfinite_iq_and_oversized_capture(self) -> None:
+        if not RECEIVER.is_file():
+            self.skipTest("lrfhss_rx is not built")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "candidates.jsonl"
+            nonfinite = root / "nonfinite.cf32"
+            np.full(32768, complex(float("nan"), 0), dtype="<c8").tofile(nonfinite)
+            result = subprocess.run(
+                [str(RECEIVER), "--file", str(nonfinite), "--candidate-jsonl", str(output)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("non-finite IQ", result.stderr)
+            self.assertFalse(output.exists())
+
+            oversized = root / "oversized.cf32"
+            with oversized.open("wb") as destination:
+                destination.truncate(10_000_001 * np.dtype("<c8").itemsize)
+            result = subprocess.run(
+                [str(RECEIVER), "--file", str(oversized), "--candidate-jsonl", str(output)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("candidate input exceeds", result.stderr)
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

@@ -165,6 +165,9 @@ struct SpectralCandidate {
 };
 
 inline constexpr std::size_t kMaximumSpectralPeaksPerFrame = 64;
+inline constexpr std::size_t kMaximumSpectralCandidateInputSamples = 10'000'000;
+inline constexpr std::size_t kMaximumSpectralCandidateFrames = 4096;
+inline constexpr std::size_t kMaximumSpectralCandidates = 200'000;
 
 std::vector<Sample> read_cf32_le(const std::string& path);
 void write_cf32_le(const std::string& path, const std::vector<Sample>& samples);

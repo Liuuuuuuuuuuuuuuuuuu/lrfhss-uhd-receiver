@@ -32,6 +32,7 @@
 namespace {
 
 std::atomic<bool> g_stop{false};
+constexpr std::streamoff kMaximumCandidateJsonlBytes = 128LL * 1024 * 1024;
 
 void signal_handler(int) { g_stop.store(true); }
 
@@ -188,8 +189,26 @@ void write_candidates(const std::string& path,
                       const std::vector<lrfhss::SpectralCandidate>& candidates,
                       const lrfhss::Config& config, const Options& options,
                       std::size_t sample_count) {
+    if (candidates.size() > lrfhss::kMaximumSpectralCandidates) {
+        throw std::runtime_error("candidate JSONL exceeds candidate count limit");
+    }
+    const auto finite_candidate = [](const lrfhss::SpectralCandidate& candidate) {
+        return std::isfinite(candidate.time_sec) && std::isfinite(candidate.duration_sec) &&
+               std::isfinite(candidate.frequency_offset_hz) &&
+               std::isfinite(candidate.score_db) && std::isfinite(candidate.power) &&
+               std::isfinite(candidate.noise_power);
+    };
+    if (!std::all_of(candidates.begin(), candidates.end(), finite_candidate)) {
+        throw std::runtime_error("candidate JSONL contains non-finite values");
+    }
     std::ofstream output(path, std::ios::out | std::ios::trunc);
     if (!output) throw std::runtime_error("cannot open candidate JSONL output: " + path);
+    const auto check_output = [&output] {
+        const auto position = output.tellp();
+        if (!output || position < 0 || position > kMaximumCandidateJsonlBytes) {
+            throw std::runtime_error("candidate JSONL exceeds 128 MiB output limit");
+        }
+    };
     output << std::setprecision(15)
            << "{\"type\":\"metadata\",\"schema\":\"lrfhss-shared-candidates-v1\""
            << ",\"sample_rate_hz\":" << config.sample_rate
@@ -203,6 +222,7 @@ void write_candidates(const std::string& path,
            << ",\"uses_global_silence\":false"
            << ",\"uses_cfo_as_identity\":false"
            << ",\"uses_application_truth\":false}\n";
+    check_output();
     for (const auto& candidate : candidates) {
         output << "{\"type\":\"spectral_candidate\""
                << ",\"frame_index\":" << candidate.frame_index
@@ -214,6 +234,7 @@ void write_candidates(const std::string& path,
                << ",\"score_db\":" << candidate.score_db
                << ",\"power\":" << candidate.power
                << ",\"noise_power\":" << candidate.noise_power << "}\n";
+        check_output();
     }
     std::cout << "candidate pool: " << candidates.size() << " unresolved peaks -> " << path
               << '\n';
@@ -845,6 +866,14 @@ int main(int argc, char** argv) {
             ++iteration;
             std::vector<lrfhss::Sample> samples;
             if (!options.file.empty()) {
+                if (!options.candidate_jsonl.empty()) {
+                    const auto bytes = std::filesystem::file_size(options.file);
+                    constexpr std::uintmax_t bytes_per_sample = 2 * sizeof(float);
+                    if (bytes > lrfhss::kMaximumSpectralCandidateInputSamples *
+                                    bytes_per_sample) {
+                        throw std::runtime_error("candidate input exceeds 10,000,000 samples");
+                    }
+                }
                 samples = lrfhss::read_cf32_le(options.file);
             } else {
 #ifdef LRFHSS_HAVE_UHD

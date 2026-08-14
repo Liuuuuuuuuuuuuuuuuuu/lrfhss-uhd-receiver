@@ -46,7 +46,9 @@ if(LRFHSS_BUILD_TESTS)
     add_test(NAME lrfhss_unit_vectors COMMAND lrfhss_tests)
     add_test(
         NAME lrfhss_adversarial_mixture
-        COMMAND ${Python3_EXECUTABLE} -m unittest tests/test_adversarial_mixture.py
+        COMMAND ${CMAKE_COMMAND} -E env
+            "LRFHSS_RX=$<TARGET_FILE:lrfhss_rx>"
+            ${Python3_EXECUTABLE} -m unittest tests/test_adversarial_mixture.py
     )
     set_tests_properties(
         lrfhss_adversarial_mixture

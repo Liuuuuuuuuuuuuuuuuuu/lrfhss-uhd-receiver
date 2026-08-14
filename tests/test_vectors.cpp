@@ -195,6 +195,31 @@ int main() {
             nonfinite_limit_rejected = true;
         }
         require(nonfinite_limit_rejected, "non-finite spectral limit was accepted");
+        auto nonfinite_iq = same_carrier;
+        nonfinite_iq[0] = {std::numeric_limits<float>::quiet_NaN(), 0};
+        bool nonfinite_iq_rejected = false;
+        try {
+            static_cast<void>(lrfhss::extract_spectral_candidates(
+                nonfinite_iq, candidate_config, 4, 200.0));
+        } catch (const std::runtime_error&) {
+            nonfinite_iq_rejected = true;
+        }
+        require(nonfinite_iq_rejected, "non-finite IQ was accepted");
+
+        lrfhss::Config frame_limit_config;
+        frame_limit_config.sample_rate = 8192;
+        frame_limit_config.detector_nfft = 2;
+        frame_limit_config.detector_step = 1;
+        std::vector<lrfhss::Sample> too_many_frames(
+            lrfhss::kMaximumSpectralCandidateFrames + 2);
+        bool frame_limit_rejected = false;
+        try {
+            static_cast<void>(lrfhss::extract_spectral_candidates(
+                too_many_frames, frame_limit_config, 1, 200.0));
+        } catch (const std::runtime_error&) {
+            frame_limit_rejected = true;
+        }
+        require(frame_limit_rejected, "unbounded spectral frame request was accepted");
 
         std::vector<int> header_data;
         append(header_data, 32, 8);  // payload length
