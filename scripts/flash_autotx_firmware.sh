@@ -2,8 +2,8 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 || ! "$1" =~ ^[AB]$ ||
-      ! "${2:-fixed}" =~ ^(fixed|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60|rp002-cr13|rp002-cr23)$ ]]; then
-  echo "usage: $0 A|B [fixed|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60|rp002-cr13|rp002-cr23]" >&2
+      ! "${2:-fixed}" =~ ^(fixed|fixed-hp|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60|rp002-cr13|rp002-cr23)$ ]]; then
+  echo "usage: $0 A|B [fixed|fixed-hp|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60|rp002-cr13|rp002-cr23]" >&2
   exit 2
 fi
 

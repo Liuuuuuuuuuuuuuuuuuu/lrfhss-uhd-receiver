@@ -23,6 +23,9 @@
 #ifndef AUTOTX_POWER_DBM
 #define AUTOTX_POWER_DBM -9
 #endif
+#ifndef AUTOTX_FORCE_HIGH_POWER_PA
+#define AUTOTX_FORCE_HIGH_POWER_PA 0
+#endif
 #ifndef AUTOTX_START_DELAY_MS
 #define AUTOTX_START_DELAY_MS 3000UL
 #endif
@@ -320,6 +323,12 @@ void setup() {
     uint8_t syncWord[sizeof(kSyncWord)];
     memcpy(syncWord, kSyncWord, sizeof(kSyncWord));
     g_lastRadioCode = radio.setSyncWord(syncWord, sizeof(syncWord));
+  }
+
+  if (g_lastRadioCode == RADIOLIB_ERR_NONE && AUTOTX_FORCE_HIGH_POWER_PA) {
+    // The conducted bench cable is connected to the shield's high-power
+    // sub-GHz SMA. Keep the conservative -9 dBm level while selecting that PA.
+    g_lastRadioCode = radio.setOutputPower(AUTOTX_POWER_DBM, true);
   }
 
   if (g_lastRadioCode != RADIOLIB_ERR_NONE) {

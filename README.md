@@ -625,6 +625,28 @@ waveform 建立 CFO separation 0–1 kHz × time overlap × near-far 的條件�
 
 ## 6. 建置與執行
 
+### 6.0 簡易 10 秒測試
+
+以下指令會從 UHD 錄製 10 秒 IQ 至 `outputs/quick_test_10s.cf32`，錄製完成後
+自動以 spectral packetizer 離線分析，並只逐行輸出通過 PHY CRC 與 hop sequence
+驗證的 payload：
+
+~~~bash
+./build/lrfhss_rx --quick-test
+~~~
+
+可用 `--save` 指定 IQ 檔案路徑，並沿用 `--device`、`--channel`、`--antenna`、
+`--freq`、`--rate`、`--gain` 與 `--phy-profile` 調整接收設定。
+
+2026-08-17 的 conducted bring-up 使用兩顆 20 dB attenuator、B210 RF A/RX2
+與 20 dB RX gain。當同軸接在 LR1121 shield 的 high-power sub-GHz SMA 時，
+`-9 dBm` 的 RadioLib 預設會選 low-power PA，造成 SPI `TX_DONE` 正常但該 SMA
+沒有 RF。`fixed-hp` firmware profile 會保留 `-9 dBm`，只強制選擇 high-power
+PA/SMA。修正後 10 秒 IQ 完整恢復 5 個連續 payload，FFT peak score 73.6 dB，
+IQ peak 0.0084，且無 clipping 或 UHD overflow。`firmware/lr1121_rf_test/`
+提供一般 LoRa SF7/BW125 診斷波形，可在不涉及 LR-FHSS decoder 時獨立檢查
+RF switch、PA、SMA、attenuator 與 USRP path。
+
 ### 6.1 WSL2 dependency 與 C++ build
 
 ~~~bash
