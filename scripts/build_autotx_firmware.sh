@@ -15,6 +15,10 @@ case "$profile" in
     profile_flags=''
     output_prefix='firmware'
     ;;
+  fixed-hp)
+    profile_flags='-DAUTOTX_FORCE_HIGH_POWER_PA=1'
+    output_prefix='firmware-fixed-hp'
+    ;;
   random)
     profile_flags='-DAUTOTX_RANDOM_HOP=1 -DAUTOTX_GAP_MIN_MS=300UL -DAUTOTX_GAP_MAX_MS=900UL'
     output_prefix='firmware-random'
@@ -56,7 +60,7 @@ case "$profile" in
     output_prefix='firmware-rp002-cr23'
     ;;
   *)
-    echo "usage: $0 [fixed|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60|rp002-cr13|rp002-cr23]" >&2
+    echo "usage: $0 [fixed|fixed-hp|random|random-250|random-220|random-180|random-150|random-120|random-90|random-60|rp002-cr13|rp002-cr23]" >&2
     exit 2
     ;;
 esac

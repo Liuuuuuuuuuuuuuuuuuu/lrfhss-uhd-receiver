@@ -41,6 +41,8 @@ struct Options {
     std::string save_first_valid;
     bool uhd = false;
     bool stream = false;
+    bool quick_test = false;
+    bool payload_only = false;
     bool fixed_windows = false;
     bool expect_autotx = false;
     std::string device = "type=b200";
@@ -68,6 +70,8 @@ void usage(const char* executable) {
         << "LR-FHSS C++/UHD receiver\n\n"
         << "Offline: " << executable << " --file capture.cf32 [--freq 923.2e6] [--rate 2.5e6]\n"
         << "Replay:  " << executable << " --file capture.cf32 --stream --expect-autotx\n"
+        << "Quick:   " << executable << " --quick-test [--save outputs/quick_test_10s.cf32]\n"
+        << "         Records 10 seconds, then prints decoded payloads only.\n"
         << "Window:  " << executable << " --uhd [--channel 0] [--duration 2] [--repeat 0]\n"
         << "Stream:  " << executable << " --uhd --stream --expect-autotx\n"
         << "          [--run-seconds 60] [--jsonl events.jsonl]\n"
@@ -97,6 +101,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--save-first-valid") options.save_first_valid = value(i);
         else if (arg == "--uhd") options.uhd = true;
         else if (arg == "--stream") options.stream = true;
+        else if (arg == "--quick-test") options.quick_test = true;
         else if (arg == "--fixed-windows") options.fixed_windows = true;
         else if (arg == "--expect-autotx") options.expect_autotx = true;
         else if (arg == "--device") options.device = value(i);
@@ -123,6 +128,15 @@ Options parse(int argc, char** argv) {
         else if (arg == "--queue-depth") options.queue_depth = std::stoul(value(i));
         else if (arg == "--help" || arg == "-h") { usage(argv[0]); std::exit(0); }
         else throw std::runtime_error("unknown option: " + arg);
+    }
+    if (options.quick_test) {
+        if (!options.file.empty()) {
+            throw std::runtime_error("--quick-test cannot be combined with --file");
+        }
+        options.uhd = true;
+        options.payload_only = true;
+        options.duration = 10.0;
+        if (options.save.empty()) options.save = "outputs/quick_test_10s.cf32";
     }
     if (options.file.empty() == !options.uhd) {
         throw std::runtime_error("select exactly one input: --file or --uhd");
@@ -233,7 +247,8 @@ class StreamVerifier {
             if (!decoded.header.crc_pass || !decoded.payload.crc_pass ||
                 !decoded.hop_sequence.pass) {
                 ++phy_failures_;
-                std::cout << "PHY REJECT sample=" << item.start_sample
+                if (!options_.payload_only) {
+                    std::cout << "PHY REJECT sample=" << item.start_sample
                           << " sample_time=" << std::fixed << std::setprecision(3)
                           << static_cast<double>(item.start_sample) / rate_ << "s"
                           << " burst_duration=" << item.samples.size() / rate_ << "s"
@@ -247,6 +262,7 @@ class StreamVerifier {
                           << decoded.hop_sequence.max_abs_residual_hz << "Hz"
                           << " doppler_rate="
                           << decoded.hop_sequence.doppler_rate_hz_per_sec << "Hz/s\n";
+                }
                 if (json_) {
                     json_ << "{\"type\":\"phy_reject\""
                           << ",\"channel\":" << options_.channel
@@ -290,6 +306,13 @@ class StreamVerifier {
             ++phy_valid_;
             if (decoded.payload.crc_aided_timing_recovery) {
                 ++crc_aided_recoveries_;
+            }
+            if (options_.payload_only) {
+                ++decoded_payloads_;
+                const double sample_time = static_cast<double>(item.start_sample) / rate_;
+                std::cout << '[' << std::fixed << std::setprecision(3) << sample_time
+                          << " s] payload: " << lrfhss::hex_bytes(decoded.payload.bytes) << '\n';
+                return;
             }
             const auto app = lrfhss::parse_autotx_payload(decoded.payload.bytes);
             if (!app.valid) {
@@ -437,7 +460,8 @@ class StreamVerifier {
         } catch (const std::exception& error) {
             ++decode_failures_;
             const std::string message = error.what();
-            if (message.find("no LR-FHSS-like signal") == std::string::npos) {
+            if (!options_.payload_only &&
+                message.find("no LR-FHSS-like signal") == std::string::npos) {
                 std::cerr << "decode window at sample " << item.start_sample
                           << " failed: " << message << '\n';
                 write_failure(item, "decode");
@@ -448,6 +472,11 @@ class StreamVerifier {
     void add_dropped_window() { dropped_windows_.fetch_add(1, std::memory_order_relaxed); }
 
     void summary(const lrfhss::UhdStreamStats& uhd, double elapsed) {
+        if (options_.payload_only) {
+            std::cout << "\nDone: decoded " << decoded_payloads_ << " payload(s) from "
+                      << std::fixed << std::setprecision(3) << elapsed << " seconds of IQ.\n";
+            return;
+        }
         std::uint64_t missing_within_observed_ranges = 0;
         for (const auto& [key, session] : sessions_) {
             if (session.sequences.empty()) continue;
@@ -518,6 +547,7 @@ class StreamVerifier {
     std::uint64_t phy_failures_ = 0;
     std::uint64_t phy_valid_ = 0;
     std::uint64_t crc_aided_recoveries_ = 0;
+    std::uint64_t decoded_payloads_ = 0;
     std::uint64_t application_failures_ = 0;
     std::uint64_t unique_packets_ = 0;
     std::uint64_t duplicates_ = 0;
@@ -757,6 +787,36 @@ int main(int argc, char** argv) {
         config.payload_timing_list_size = options.payload_timing_list_size;
         config.detector_score_db = options.detector_score_db;
         config.sync_word = options.phy_profile == "rp002" ? 0x2C0F7995U : 0x12AD101BU;
+
+        if (options.quick_test) {
+#ifdef LRFHSS_HAVE_UHD
+            lrfhss::UhdCaptureConfig capture;
+            capture.device_args = options.device;
+            capture.antenna = options.antenna;
+            capture.sample_rate = options.rate;
+            capture.center_frequency = options.frequency;
+            capture.gain_db = options.gain;
+            capture.duration_sec = options.duration;
+            capture.channel = options.channel;
+
+            const auto output = std::filesystem::path(options.save);
+            if (!output.parent_path().empty()) {
+                std::filesystem::create_directories(output.parent_path());
+            }
+            std::cout << "Recording 10 seconds of IQ to " << output << " ...\n" << std::flush;
+            const auto samples = lrfhss::capture_uhd(capture);
+            lrfhss::write_cf32_le(output.string(), samples);
+            std::cout << "Capture complete. Decoding payloads ...\n" << std::flush;
+
+            auto replay = options;
+            replay.uhd = false;
+            replay.stream = true;
+            replay.file = output.string();
+            return run_file_stream(replay, config);
+#else
+            throw std::runtime_error("this build does not include UHD support");
+#endif
+        }
 
         if (options.stream) {
 #ifdef LRFHSS_HAVE_UHD

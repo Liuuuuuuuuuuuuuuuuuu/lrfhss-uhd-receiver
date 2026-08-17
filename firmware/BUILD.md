@@ -14,6 +14,7 @@ Build both images:
 
 ```bash
 bash scripts/build_autotx_firmware.sh
+bash scripts/build_autotx_firmware.sh fixed-hp
 bash scripts/build_autotx_firmware.sh random
 bash scripts/build_autotx_firmware.sh random-250
 bash scripts/build_autotx_firmware.sh random-150
@@ -26,6 +27,11 @@ bash scripts/build_autotx_firmware.sh rp002-cr23
 
 The script writes board-specific binaries under `build/firmware-A` and
 `build/firmware-B` for the fixed 500 ms / hop `0x13A` baseline, and under
+`build/firmware-fixed-hp-A` / `build/firmware-fixed-hp-B` for the same waveform
+routed through the shield's high-power sub-GHz PA/SMA while retaining the
+configured output power. Use `fixed-hp` only when the conducted cable is
+physically connected to that SMA; the default `fixed` profile preserves the
+validated low-power PA path. The script writes
 `build/firmware-random-A` / `build/firmware-random-B` for per-packet random
 hop IDs and 300–900 ms random gaps. The `random-250`, `random-220`,
 `random-180`, `random-150`, `random-120`, `random-90` and `random-60` profiles are controlled packetizer-boundary
@@ -53,6 +59,7 @@ detach the other board with `usbipd`, then run:
 
 ```bash
 bash scripts/flash_autotx_firmware.sh B
+bash scripts/flash_autotx_firmware.sh B fixed-hp
 bash scripts/flash_autotx_firmware.sh B random
 bash scripts/flash_autotx_firmware.sh B random-250
 bash scripts/flash_autotx_firmware.sh B random-150
